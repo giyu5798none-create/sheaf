@@ -1,0 +1,73 @@
+# Grainflow backend
+
+FastAPI + SQLite service that ingests **real** market, weather, and agro-climate
+data and serves it to the frontend, which hydrates its fixtures in place. Built
+for this machine's constraints (system Python 3.9, no Node/Homebrew/Postgres).
+
+## What's real vs simulated (this phase)
+
+| Data | Source | Status |
+|------|--------|--------|
+| CBOT grain futures (ZC ZW KE ZS ZM ZL ZO ZR) | Yahoo chart API (keyless, explicit months) | **Real, ~10 min delayed, unofficial** |
+| Energies, metals, softs, livestock, dairy, indices (22 syms) | Yahoo `=F` continuous (keyless) | **Real, delayed, unofficial** |
+| Spot FX (7 pairs) + dollar index | Yahoo `=X` / `DX-Y.NYB` | **Real, delayed** |
+| Canola (RS) | — (Yahoo stub has no data) | Simulated |
+| Accounts (signup/login/tier) | FastAPI + SQLite, pbkdf2 sessions | **Real** (`/api/auth/*`) |
+| Euronext MATIF (EBM ECO EMA) | — | Simulated (no free feed; Barchart later) |
+| Region weather anomalies | Open-Meteo + NASA POWER normals | **Real** |
+| Agro-climate (temp/precip/solar) | NASA POWER | **Real** |
+| Crop condition (% good/excellent) | USDA NASS QuickStats | Real **if** `NASS_API_KEY` set, else skipped |
+| NDVI | — | Simulated + labelled (GLAM/Sentinel-2 later) |
+| Open interest | — | Not in the delayed feed → shown as "—" |
+| News headlines | GDELT DOC 2.0 (keyless) | **Real** (30-min poll; commodity tags by title keyword, no bull/bear impact fabricated) |
+| Spreads, cash | — | Still simulated (FX panel now derives from the real spot pairs) |
+
+Everything is labelled in the UI (topbar badge + panel notes). Nothing fake is
+presented as real.
+
+## Setup
+
+Python 3.9+ only. Uses a venv (never the system site-packages).
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install --upgrade pip          # pip 21 is too old for modern wheels
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env                          # optional: add NASS_API_KEY
+.venv/bin/python -m scripts.init_db           # create + seed the SQLite DB
+.venv/bin/python -m uvicorn app.main:app --port 8000
+```
+
+On this machine the venv + a serving mirror live in the session scratchpad
+(the Browser-pane launcher can't read `~/Desktop`); see `.claude/launch.json`
+config `grainflow-backend`. `GRAINFLOW_DB` defaults next to the app so the DB
+lands in whichever dir the app runs from.
+
+## Verify
+
+```bash
+python3 scripts/probe_sources.py             # reachability of every source
+curl localhost:8000/api/health               # per-source freshness + mode
+curl localhost:8000/api/quotes               # ZC last ≈ real cents
+curl "localhost:8000/api/bars/ZC?days=10"
+curl -X POST localhost:8000/api/refresh/all  # manual ingest (watch it repaint)
+sqlite3 grainflow.db "SELECT source,status,fetched_at FROM ingest_log ORDER BY id DESC LIMIT 10;"
+```
+
+## Layout
+
+- `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler)
+- `app/api/routes.py` — `/api/health|quotes|bars|regions|news|meta|refresh`
+- `app/scheduler.py` — APScheduler jobs + `SOURCES` registry (also backs refresh)
+- `app/ingestion/connectors/` — one module per source; `yahoo_futures` is primary,
+  `barchart`/`databento_cme` are typed stubs for licensed keys, `stooq` is disabled
+- `app/db.py`, `app/schema.sql` — SQLite (bitemporal-lite: `fetched_at` + observation date)
+- `app/symbols.py`, `app/regions.py`, `app/market_hours.py` — mapping/metadata
+
+## Later (not in this phase)
+
+Auth/accounts · Postgres/TimescaleDB migration · licensed keys (Barchart →
+real Euronext; Databento CME) · real NDVI · S&D explorer · freight page ·
+news NLP impact tagging (Claude API — headlines themselves are live via GDELT) ·
+websocket push.

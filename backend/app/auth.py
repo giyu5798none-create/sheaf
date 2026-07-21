@@ -1,0 +1,395 @@
+"""Account auth — stdlib crypto only (pbkdf2_hmac + secrets + hmac), opaque
+session tokens in SQLite (revocable logout, no key management). Local demo
+product: runs over plain HTTP on localhost; documented limitation.
+
+Endpoints (prefix /api/auth): signup, login, me, logout, upgrade,
+PATCH /profile, PATCH /password, GET /sessions, DELETE /sessions/{sid},
+DELETE /sessions, DELETE /account.
+Login returns an identical 401 body for unknown-email and wrong-password so
+the endpoint doesn't leak which addresses have accounts; signup mirrors that
+with a uniform 400 for any create failure (a distinct "already registered"
+would reopen the same enumeration hole). Error contract for
+the account-management endpoints: 401 = dead/missing session, 403 = wrong
+password re-entry (deliberately distinct from session death so the frontend
+can tell them apart), 422 = validation, 404 = unknown session id,
+429 = per-IP rate limit on the two credential endpoints (10/min).
+"""
+import hashlib
+import hmac
+import logging
+import re
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel
+
+from . import db
+
+router = APIRouter(prefix="/api/auth")
+
+# main.py's logging.basicConfig gives app loggers a stdout handler at INFO
+# (uvicorn's own loggers keep their handlers; they don't propagate to root).
+log = logging.getLogger("grainflow.auth")
+
+_PBKDF2_ITERS = 100_000
+_SESSION_DAYS = 30
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _client_ip(request):
+    return request.client.host if request and request.client else "?"
+
+
+def _mask_email(email):
+    """a***@example.com — enough to correlate abuse in logs, without logging PII wholesale."""
+    local, _, domain = email.partition("@")
+    return (local[:1] + "***@" + domain) if domain else "***"
+
+
+# ---------- Per-IP rate limit (credential endpoints only) ----------
+# Stdlib token bucket: {ip: [monotonic hit timestamps]}, pruned on access.
+# In-memory on purpose — single-process local deployment; a restart forgives
+# everyone, which is fine for an anti-hammering floor (not a security boundary).
+_RATE_MAX = 10       # attempts…
+_RATE_WINDOW_S = 60  # …per rolling minute per IP
+_rate_hits = {}
+
+
+def _rate_limit(request):
+    ip = _client_ip(request)
+    now = time.monotonic()
+    if len(_rate_hits) > 512:  # bound memory across many IPs: drop fully-expired buckets
+        for stale in [k for k, v in _rate_hits.items() if not v or now - v[-1] >= _RATE_WINDOW_S]:
+            del _rate_hits[stale]
+    hits = [t for t in _rate_hits.get(ip, []) if now - t < _RATE_WINDOW_S]
+    if len(hits) >= _RATE_MAX:
+        _rate_hits[ip] = hits  # limit hits do NOT extend the window — no permanent lockout
+        log.info("rate limit tripped on auth endpoint from %s", ip)
+        raise HTTPException(429, "too many attempts — try again in a minute")
+    hits.append(now)
+    _rate_hits[ip] = hits
+
+
+class Credentials(BaseModel):
+    email: str
+    password: str
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AccountDelete(BaseModel):
+    password: str
+
+
+def _hash_pw(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERS)
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _sid(token):
+    """Public session id for list/revoke — raw tokens never leave the server."""
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _check_password(row, password):
+    return hmac.compare_digest(bytes(row["pw_hash"]), _hash_pw(password, bytes(row["salt"])))
+
+
+def _new_session(conn, user_id, user_agent=None):
+    token = secrets.token_urlsafe(32)
+    now = _now()
+    conn.execute(
+        "INSERT INTO sessions (token, user_id, created_at, expires_at, user_agent, last_seen) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (token, user_id, now.isoformat(timespec="seconds"),
+         (now + timedelta(days=_SESSION_DAYS)).isoformat(timespec="seconds"),
+         user_agent[:250] if user_agent else None,
+         now.isoformat(timespec="seconds")),
+    )
+    return token
+
+
+def _bearer(authorization):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "missing bearer token")
+    return authorization[7:].strip()
+
+
+def _user_for_token(conn, token):
+    # Aliases MANDATORY: orgs.created_at would collide with users.created_at.
+    # LEFT JOIN keeps this 1:1 (org_members.user_id is the PK) — org_* is NULL
+    # for users without an org.
+    row = conn.execute(
+        "SELECT s.token, s.expires_at, s.last_seen, u.id, u.email, u.tier, u.created_at, "
+        "u.display_name, om.org_id, om.role AS org_role, o.name AS org_name, "
+        "o.plan AS org_plan, o.seat_limit AS org_seat_limit "
+        "FROM sessions s JOIN users u ON u.id = s.user_id "
+        "LEFT JOIN org_members om ON om.user_id = u.id "
+        "LEFT JOIN orgs o ON o.id = om.org_id WHERE s.token = ?",
+        (token,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(401, "invalid session")
+    if row["expires_at"] < _now().isoformat(timespec="seconds"):
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        raise HTTPException(401, "session expired")
+    # Throttled activity touch — at most one write per session per 5 minutes,
+    # and every authed endpoint (including /me on boot) refreshes it for free.
+    now = _now()
+    ls = row["last_seen"]
+    if not ls or (now - datetime.fromisoformat(ls)).total_seconds() > 300:
+        conn.execute("UPDATE sessions SET last_seen = ? WHERE token = ?",
+                     (now.isoformat(timespec="seconds"), token))
+    return row
+
+
+def _effective_tier(row):
+    """Org plan overrides the individual tier: desk/enterprise ⇒ 'pro', else the
+    user's own users.tier. Computed, never stored (users.tier CHECK stays
+    'free'|'pro'). Accepts any row/dict carrying org_plan + tier — importable by
+    orgs.py and alerts.py."""
+    if row["org_plan"] in ("desk", "enterprise"):
+        return "pro"
+    return row["tier"]
+
+
+def _org_out(row):
+    """Compact org block for /me + login state; None when the user has no org.
+    Accepts any row/dict carrying the org_* keys from the universal JOIN."""
+    if row["org_id"] is None:
+        return None
+    return {"id": row["org_id"], "name": row["org_name"], "role": row["org_role"],
+            "plan": row["org_plan"], "seatLimit": row["org_seat_limit"]}
+
+
+@router.post("/signup", status_code=201)
+def signup(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
+    _rate_limit(request)
+    email = creds.email.strip().lower()
+    if not _EMAIL_RE.match(email):
+        raise HTTPException(422, "invalid email address")
+    if len(creds.password) < 8:
+        raise HTTPException(422, "password must be at least 8 characters")
+    salt = secrets.token_bytes(16)
+    pw_hash = _hash_pw(creds.password, salt)
+    with db.connect() as conn:
+        try:
+            cur = conn.execute(
+                "INSERT INTO users (email, pw_hash, salt, tier, created_at) VALUES (?, ?, ?, 'free', ?)",
+                (email, pw_hash, salt, _now().isoformat(timespec="seconds")),
+            )
+        except sqlite3.IntegrityError:
+            # Uniform copy on purpose: "email already registered" told anyone
+            # which addresses have accounts — undoing login's uniform 401.
+            log.info("signup rejected (duplicate email) for %s from %s",
+                     _mask_email(email), _client_ip(request))
+            raise HTTPException(400, "unable to create an account with these details")
+        token = _new_session(conn, cur.lastrowid, user_agent)
+    # A brand-new account is never in an org: org null, effectiveTier free.
+    return {"token": token, "user": {"email": email, "tier": "free", "displayName": None,
+                                     "effectiveTier": "free", "org": None}}
+
+
+@router.post("/login")
+def login(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
+    _rate_limit(request)
+    email = creds.email.strip().lower()
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT id, pw_hash, salt, tier, display_name FROM users WHERE email = ?", (email,)
+        ).fetchone()
+        # Same 401 for unknown email and bad password — no account enumeration.
+        if not row or not _check_password(row, creds.password):
+            log.info("failed login for %s from %s", _mask_email(email), _client_ip(request))
+            raise HTTPException(401, "invalid credentials")
+        token = _new_session(conn, row["id"], user_agent)
+        tier = row["tier"]
+        display_name = row["display_name"]
+        # Build client state directly (never round-trips /me): re-query the
+        # membership by user id and fold it into effectiveTier + org.
+        m = conn.execute(
+            "SELECT om.org_id, om.role AS org_role, o.name AS org_name, o.plan AS org_plan, "
+            "o.seat_limit AS org_seat_limit FROM org_members om JOIN orgs o ON o.id = om.org_id "
+            "WHERE om.user_id = ?",
+            (row["id"],),
+        ).fetchone()
+        state = {
+            "tier": tier,
+            "org_id": m["org_id"] if m else None,
+            "org_role": m["org_role"] if m else None,
+            "org_name": m["org_name"] if m else None,
+            "org_plan": m["org_plan"] if m else None,
+            "org_seat_limit": m["org_seat_limit"] if m else None,
+        }
+    return {"token": token, "user": {"email": email, "tier": tier, "displayName": display_name,
+                                     "effectiveTier": _effective_tier(state), "org": _org_out(state)}}
+
+
+@router.get("/me")
+def me(authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        return {"email": row["email"], "tier": row["tier"],
+                "effectiveTier": _effective_tier(row), "createdAt": row["created_at"],
+                "displayName": row["display_name"], "org": _org_out(row)}
+
+
+@router.post("/logout")
+def logout(authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        _user_for_token(conn, token)  # 401 if not a live session
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+    return {"ok": True}
+
+
+@router.post("/upgrade")
+def upgrade(authorization: str = Header(default=None)):
+    """Instant free trial — flips the account to 'pro'. No payments exist yet."""
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        conn.execute("UPDATE users SET tier = 'pro' WHERE id = ?", (row["id"],))
+        email = row["email"]
+    return {"email": email, "tier": "pro"}
+
+
+@router.post("/downgrade")
+def downgrade(authorization: str = Header(default=None)):
+    """Cancel the free Pro trial — flips the account back to 'free'. (Desk-org
+    members keep effective Pro via the org; this only clears an individual trial.)"""
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        conn.execute("UPDATE users SET tier = 'free' WHERE id = ?", (row["id"],))
+        email = row["email"]
+    return {"email": email, "tier": "free"}
+
+
+@router.patch("/profile")
+def update_profile(body: ProfileUpdate, authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    name = body.display_name.strip()
+    if len(name) > 60:
+        raise HTTPException(422, "display name too long (60 max)")
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        conn.execute("UPDATE users SET display_name = ? WHERE id = ?",
+                     (name or None, row["id"]))  # empty string stores NULL
+        email, user_tier = row["email"], row["tier"]
+    return {"email": email, "tier": user_tier, "displayName": name or None}
+
+
+@router.patch("/password")
+def change_password(body: PasswordChange, authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    if len(body.new_password) < 8:
+        raise HTTPException(422, "password must be at least 8 characters")
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        cred = conn.execute("SELECT pw_hash, salt FROM users WHERE id = ?", (row["id"],)).fetchone()
+        if not _check_password(cred, body.current_password):
+            raise HTTPException(403, "current password is incorrect")
+        salt = secrets.token_bytes(16)
+        conn.execute("UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?",
+                     (_hash_pw(body.new_password, salt), salt, row["id"]))
+        # Standard hygiene: revoke every OTHER session, keep this one alive so
+        # the user isn't logged out mid-flow.
+        cur = conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                           (row["id"], token))
+        revoked = cur.rowcount
+    return {"ok": True, "revokedOthers": revoked}
+
+
+@router.get("/sessions")
+def list_sessions(authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        rows = conn.execute(
+            "SELECT token, created_at, expires_at, user_agent, last_seen FROM sessions "
+            "WHERE user_id = ? ORDER BY COALESCE(last_seen, created_at) DESC",
+            (row["id"],),
+        ).fetchall()
+    return {"sessions": [{
+        "sid": _sid(r["token"]),
+        "createdAt": r["created_at"],
+        "expiresAt": r["expires_at"],
+        "lastSeen": r["last_seen"],
+        "userAgent": r["user_agent"],
+        "current": r["token"] == token,
+    } for r in rows]}
+
+
+@router.delete("/sessions/{sid}")
+def revoke_session(sid: str, authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        # Match the public sid in Python — SQLite can't sha256.
+        match = next((r["token"] for r in conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ?", (row["id"],)
+        ) if _sid(r["token"]) == sid), None)
+        if not match:
+            raise HTTPException(404, "unknown session")
+        conn.execute("DELETE FROM sessions WHERE token = ?", (match,))
+    return {"ok": True, "current": match == token}  # current=True means the caller logged out
+
+
+@router.delete("/sessions")
+def revoke_other_sessions(authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        cur = conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                           (row["id"], token))
+        revoked = cur.rowcount
+    return {"ok": True, "revoked": revoked}
+
+
+@router.delete("/account")
+def delete_account(body: AccountDelete, authorization: str = Header(default=None)):
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+        cred = conn.execute("SELECT pw_hash, salt FROM users WHERE id = ?", (row["id"],)).fetchone()
+        if not _check_password(cred, body.password):
+            raise HTTPException(403, "password is incorrect")
+        # Org membership first (before the alerts/sessions/user deletes). An owner
+        # with other members must transfer first (409); a sole-member owner takes
+        # the org down with them (cascade clears members/invites/watchlist/desks);
+        # a plain member/admin just drops their membership row.
+        mem = conn.execute(
+            "SELECT org_id, role FROM org_members WHERE user_id = ?", (row["id"],)
+        ).fetchone()
+        if mem:
+            if mem["role"] == "owner":
+                others = conn.execute(
+                    "SELECT COUNT(*) FROM org_members WHERE org_id = ? AND user_id != ?",
+                    (mem["org_id"], row["id"]),
+                ).fetchone()[0]
+                if others > 0:
+                    raise HTTPException(409, "transfer organization ownership first")
+                conn.execute("DELETE FROM orgs WHERE id = ?", (mem["org_id"],))
+            else:
+                conn.execute("DELETE FROM org_members WHERE user_id = ?", (row["id"],))
+        # Explicit child-row deletes — belt and braces even with PRAGMA
+        # foreign_keys=ON (db.connect); order: alerts, sessions, then the user.
+        conn.execute("DELETE FROM alerts WHERE user_id = ?", (row["id"],))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+        conn.execute("DELETE FROM users WHERE id = ?", (row["id"],))
+    return {"ok": True}

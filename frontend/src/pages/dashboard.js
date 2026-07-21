@@ -1,0 +1,150 @@
+// Logged-in home — a dense ops-dashboard overview (Phase 5B). It exists so a
+// trader lands on their desk, not a bare quote board. Assembled almost entirely
+// from existing renderers: market-open status, a Grain Radar posture snapshot,
+// top movers, the day-change heatmap, the user's watchlist, the news wire, and
+// the next report catalysts — each panel deep-links to its full page. Full-bleed
+// (view-wide). The logged-OUT landing stays home.js; main.js dispatches by auth.
+// Named single-line imports/exports — the share bundler requires it.
+
+import { contracts, bySymbol, reportCalendar, news } from "../data.js";
+import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, leanStrip } from "../radar.js";
+import { renderTopMovers, renderHeatmap, sessionInfo, tpanelHead, asOfLine } from "../components.js";
+import { formatPrice, formatPct, direction, monthTag, esc, newsAgo } from "../format.js";
+import { currentUser } from "../auth.js";
+import { starredSymbols } from "../watchlist.js";
+import { pageSignal } from "../router.js";
+
+const throttled = (fn, ms) => { let t = 0; return (...a) => { const n = Date.now(); if (n - t >= ms) { t = n; fn(...a); } }; };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function greeting() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; }
+function untilLabel(when, now = new Date()) {
+  const ms = when - now;
+  if (ms <= 0) return "now";
+  const d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000);
+  if (d > 0) return `in ${d}d ${h}h`;
+  const m = Math.floor((ms % 3600000) / 60000);
+  return `in ${h}h ${m}m`;
+}
+
+/* ---------- panels (all reuse shared markup/renderers) ---------- */
+
+// A Grain Radar posture row → click opens #/radar. Two lines so it never
+// overflows: id + price on top, tilt meter + factor lean-strip below.
+function radarRow(read) {
+  const c = read.contract;
+  return `
+    <a class="dash-rrow" href="#/radar" data-root="${read.root}" title="Open ${esc(read.name)} in Grain Radar">
+      <span class="dash-rrow-top">
+        <span class="dash-rrow-id"><b>${read.root}</b><span class="dash-rrow-name">${esc(read.name)}${monthTag(c)}</span></span>
+        <span class="dash-rrow-px"><span class="dash-rrow-last" data-f="last">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}" data-f="pct">${formatPct(c.pct)}</span></span>
+      </span>
+      <span class="dash-rrow-bot">${tiltMeter(read.composite, { compact: true })}${leanStrip(read)}</span>
+    </a>`;
+}
+
+function watchRows() {
+  const list = starredSymbols().map(bySymbol).filter(Boolean);
+  if (!list.length) return `<div class="dash-empty">Star contracts from the board to build your watchlist.</div>`;
+  return `<div class="trows">${list.map((c) => `
+    <a class="trow" href="#/contract/${c.symbol}" data-wl="${c.symbol}">
+      <span class="t-name">${c.symbol}<span class="t-sub">${esc(c.name)}${monthTag(c)}</span></span>
+      <span class="cash-vals"><span class="t-val">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}">${formatPct(c.pct)}</span></span>
+    </a>`).join("")}</div>`;
+}
+
+const wireRows = () => news.slice(0, 6).map((n) => `<div class="wire-row"><time>${esc(newsAgo(n))}</time><p>${esc(n.h)}</p></div>`).join("");
+
+const catRows = () => reportCalendar().slice(0, 4).map((r) => `
+  <div class="trow">
+    <span class="t-name">${esc(r.name)}<span class="t-sub">${esc(r.src)}</span></span>
+    <span class="cash-vals"><span class="t-val">${MONTHS[r.when.getMonth()]} ${r.when.getDate()}</span><span class="cash-basis">${untilLabel(r.when)}</span></span>
+  </div>`).join("");
+
+/* ---------- render ---------- */
+
+export function render(el) {
+  el.classList.add("view-wide");
+  const sig = pageSignal();
+  sig?.addEventListener("abort", () => el.classList.remove("view-wide"));
+
+  const u = currentUser();
+  const name = u && u.name ? u.name : (u ? u.email.split("@")[0] : "trader");
+
+  el.innerHTML = `
+    <header class="dash-head">
+      <div class="dash-hello"><span class="microlabel">Your desk</span><h1>${greeting()}, ${esc(name)}.</h1></div>
+      <div class="dash-status">
+        ${sessionInfo().map((s) => `<span class="status-chip ${s.open ? "open" : ""}"><span class="dot" aria-hidden="true"></span>${s.name}<span class="state">${s.open ? "Open" : "Closed"}</span><span class="until">· ${s.label}</span></span>`).join("")}
+        <span class="tp-asof" id="dash-asof">${asOfLine()}</span>
+      </div>
+    </header>
+
+    <div class="dash-grid">
+      <section class="tpanel dash-wide" aria-label="Grain Radar snapshot">
+        ${tpanelHead("Grain Radar", "posture across the grain complex", `<a class="tp-link" href="#/radar">open ↗</a>`)}
+        <div class="dash-radar" id="dash-radar">${RADAR_ROOTS.map((r) => radarRow(radarSync(r))).join("")}</div>
+      </section>
+
+      <section class="tpanel" aria-label="Top movers">
+        ${tpanelHead("Top movers", "% vs settle", `<a class="tp-link" href="#/markets">board ↗</a>`)}
+        <div id="dash-movers"></div>
+      </section>
+
+      <section class="tpanel" aria-label="Watchlist">
+        ${tpanelHead("Watchlist", "your starred contracts", `<a class="tp-link" href="#/screener">screener ↗</a>`)}
+        <div id="dash-watch">${watchRows()}</div>
+      </section>
+
+      <section class="tpanel" aria-label="Day change heatmap">
+        ${tpanelHead("Day change", "% vs settle")}
+        <div id="dash-heat"></div>
+      </section>
+
+      <section class="tpanel" aria-label="News wire">
+        ${tpanelHead("Wire", "latest headlines", `<a class="tp-link" href="#/news">all news ↗</a>`)}
+        <div class="trows" id="dash-wire">${wireRows()}</div>
+      </section>
+
+      <section class="tpanel" aria-label="Next catalysts">
+        ${tpanelHead("Next catalysts", "USDA & crop reports", `<a class="tp-link" href="#/news">calendar ↗</a>`)}
+        <div class="trows" id="dash-cats">${catRows()}</div>
+      </section>
+    </div>`;
+
+  const radarWrap = el.querySelector("#dash-radar");
+  renderTopMovers(el.querySelector("#dash-movers"), contracts);
+  renderHeatmap(el.querySelector("#dash-heat"), contracts);
+
+  // Radar enrich (cached backend calls in radar.js) → swap each row in place.
+  const enrichRadar = (root) => computeRadar(root).then((read) => {
+    if (sig?.aborted) return;
+    const row = radarWrap.querySelector(`.dash-rrow[data-root="${root}"]`);
+    if (row) row.outerHTML = radarRow(read);
+  }).catch(() => { /* sync row stands */ });
+  RADAR_ROOTS.forEach(enrichRadar);
+
+  // Live: throttled redraws + in-place radar price patch.
+  const redrawMovers = throttled(() => renderTopMovers(el.querySelector("#dash-movers"), contracts), 1000);
+  const redrawHeat = throttled(() => renderHeatmap(el.querySelector("#dash-heat"), contracts), 1000);
+  window.addEventListener("gf:tick", (ev) => {
+    redrawMovers();
+    redrawHeat();
+    const row = radarWrap.querySelector(`.dash-rrow[data-root="${ev.detail.symbol}"]`);
+    if (row) {
+      const c = bySymbol(ev.detail.symbol);
+      const last = row.querySelector('[data-f="last"]'), pct = row.querySelector('[data-f="pct"]');
+      if (last) last.textContent = formatPrice(c, c.last);
+      if (pct) { pct.className = `pct ${direction(c.chg)}`; pct.textContent = formatPct(c.pct); }
+    }
+  }, { signal: sig });
+  window.addEventListener("gf:data", (ev) => {
+    if (ev.detail.scope === "news") { const w = el.querySelector("#dash-wire"); if (w) w.innerHTML = wireRows(); }
+    if (ev.detail.scope === "regions") RADAR_ROOTS.forEach(enrichRadar); // weather is a Radar factor
+  }, { signal: sig });
+  window.addEventListener("gf:watchlist", () => { const w = el.querySelector("#dash-watch"); if (w) w.innerHTML = watchRows(); }, { signal: sig });
+
+  const asof = el.querySelector("#dash-asof");
+  const asofTimer = setInterval(() => { const s = asOfLine(); if (asof.textContent !== s) asof.textContent = s; }, 1000);
+  sig?.addEventListener("abort", () => clearInterval(asofTimer));
+}

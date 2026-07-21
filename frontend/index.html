@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sheaf — Grain Markets</title>
+  <meta name="description" content="Grain markets terminal — live-tracked futures, weather, crop condition and news in one desk." />
+  <meta name="theme-color" content="#050505" />
+  <meta property="og:title" content="Sheaf — the grain desk" />
+  <meta property="og:description" content="Grain markets terminal — live-tracked futures, weather, crop condition and news in one desk." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+  <div id="scrollbar" aria-hidden="true"></div>
+  <div class="app">
+    <aside class="gf-sidebar" id="gf-sidebar" aria-label="Primary navigation">
+      <a class="gf-sb-brand" href="#/home" aria-label="Sheaf home">
+        <span class="gf-sb-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 21V9" />
+            <path d="M12 9c0-3 2.2-5 5-5 0 3-2.2 5-5 5Z" />
+            <path d="M12 13c0-3-2.2-5-5-5 0 3 2.2 5 5 5Z" />
+            <path d="M12 17c0-3 2.2-5 5-5 0 3-2.2 5-5 5Z" />
+          </svg>
+        </span>
+        <span class="gf-sb-word gf-sb-label">Sheaf</span>
+      </a>
+      <nav class="gf-sb-nav" id="gf-sb-nav" aria-label="Pages"></nav>
+      <div class="gf-sb-foot" id="gf-sb-foot"></div>
+    </aside>
+
+    <div class="gf-main">
+      <header class="topbar">
+        <button type="button" class="gf-burger" id="gf-burger" aria-label="Open navigation" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+
+        <div class="qfind" id="qfind">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+          <label class="visually-hidden" for="qfind-input">Find a contract</label>
+          <input id="qfind-input" type="search" placeholder="Find a contract" autocomplete="off" spellcheck="false"
+                 role="combobox" aria-expanded="false" aria-controls="qfind-pop" aria-autocomplete="list" />
+          <kbd aria-hidden="true">/</kbd>
+          <div class="qfind-pop" id="qfind-pop" role="listbox" aria-label="Contract matches" hidden></div>
+        </div>
+
+        <div class="topbar-foot">
+          <div id="market-status" style="display:flex;gap:8px" aria-label="Exchange session status"></div>
+          <span id="data-badge" class="data-badge" aria-label="Data source" hidden></span>
+          <div class="bellwrap" id="bellwrap"></div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div id="ticker" class="ticker" aria-label="Live quotes ticker"></div>
+        <main id="view" class="view" tabindex="-1"></main>
+        <footer class="footer">
+          <p>CBOT prices via unofficial delayed feed (~10 min, dev only); weather Open-Meteo + NASA POWER;
+          crop condition USDA NASS; headlines GDELT — Euronext &amp; some panels simulated. Not investment advice.
+          Pipeline details in <code>docs/data-sources.md</code>.</p>
+        </footer>
+      </div>
+    </div>
+
+    <div class="gf-scrim" id="gf-scrim" aria-hidden="true"></div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

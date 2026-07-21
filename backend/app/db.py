@@ -1,0 +1,83 @@
+"""SQLite access layer. Thin helpers over stdlib sqlite3 — WAL mode for
+concurrent scheduler-write / API-read, row_factory for dict rows, generic
+upsert, and the ingest_log writer every connector uses. No ORM (scale is
+trivial and the schema is stable)."""
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@contextmanager
+def connect():
+    conn = sqlite3.connect(config.DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")  # off by default in sqlite3; ON DELETE CASCADE depends on it
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_db():
+    """Apply schema.sql (idempotent — all CREATE ... IF NOT EXISTS)."""
+    schema = (Path(__file__).resolve().parent / "schema.sql").read_text()
+    with connect() as conn:
+        conn.executescript(schema)
+        _migrate(conn)
+
+
+def _migrate(conn):
+    """Column adds for DBs created before this schema version. PRAGMA check
+    makes each ALTER run exactly once; the schema.sql CREATEs cover fresh DBs."""
+    def cols(table):
+        return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    u = cols("users")
+    if "display_name" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+    s = cols("sessions")
+    if "user_agent" not in s:
+        conn.execute("ALTER TABLE sessions ADD COLUMN user_agent TEXT")
+    if "last_seen" not in s:
+        conn.execute("ALTER TABLE sessions ADD COLUMN last_seen TEXT")
+
+
+def upsert(conn, table, row, conflict_cols):
+    """INSERT ... ON CONFLICT(<pk>) DO UPDATE for a dict row."""
+    cols = list(row.keys())
+    placeholders = ", ".join("?" for _ in cols)
+    updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in conflict_cols)
+    conflict = ", ".join(conflict_cols)
+    sql = (f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) "
+           f"ON CONFLICT({conflict}) DO UPDATE SET {updates}")
+    conn.execute(sql, [row[c] for c in cols])
+
+
+def log_ingest(conn, source, target, status, detail=None, rows=None):
+    conn.execute(
+        "INSERT INTO ingest_log (source, target, status, detail, rows, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (source, target, status, detail, rows, now_iso()),
+    )
+
+
+def source_freshness(conn):
+    """MAX(fetched_at) of the most recent successful run per source, plus its
+    last status — drives /api/health."""
+    rows = conn.execute(
+        "SELECT source, "
+        "  MAX(CASE WHEN status IN ('ok','partial','skipped') THEN fetched_at END) AS last_ok, "
+        "  (SELECT status FROM ingest_log i2 WHERE i2.source = i1.source "
+        "     ORDER BY i2.id DESC LIMIT 1) AS last_status "
+        "FROM ingest_log i1 GROUP BY source"
+    ).fetchall()
+    return {r["source"]: {"last_ok": r["last_ok"], "last_status": r["last_status"]} for r in rows}

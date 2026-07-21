@@ -1,0 +1,254 @@
+"""HTTP API surface. Small and honest: every payload carries source + mode so
+the frontend can label data (LIVE/DELAYED/SIM) truthfully. Reads only from
+SQLite — ingestion happens in the scheduler / refresh endpoint."""
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, HTTPException, Request
+
+from .. import config, db
+from ..symbols import YAHOO, LIVE_SYMBOLS
+from ..regions import REGIONS
+from ..ingestion.connectors.cftc_cot import MARKETS as COT_MARKETS
+from ..ingestion.connectors.curve_chain import CYCLES as CURVE_CYCLES, expiry_key
+from ..ingestion.connectors.usda_psd import COMMODITIES as PSD_COMMODITIES
+
+router = APIRouter(prefix="/api")
+
+# Sources surfaced in /api/health. nass/psd are optional (configured flag).
+_HEALTH_SOURCES = ["yahoo", "open-meteo", "nasa-power", "nass", "gdelt", "cot", "psd", "curve"]
+
+
+@router.get("/health")
+def health():
+    """Per-source freshness + overall mode. 'age_s' = seconds since the last
+    successful ingest for that source; null if never run."""
+    now = datetime.now(timezone.utc)
+    with db.connect() as conn:
+        fresh = db.source_freshness(conn)
+    sources = {}
+    for name in _HEALTH_SOURCES:
+        f = fresh.get(name, {})
+        last_ok = f.get("last_ok")
+        age = None
+        if last_ok:
+            age = int((now - datetime.fromisoformat(last_ok)).total_seconds())
+        entry = {"last_ok": last_ok, "age_s": age, "last_status": f.get("last_status")}
+        if name == "nass":
+            entry["configured"] = bool(config.NASS_API_KEY)
+        if name == "psd":
+            entry["configured"] = bool(config.FAS_API_KEY)
+        sources[name] = entry
+    return {"ok": True, "db_path": config.DB_PATH, "mode": config.FEED_MODE, "sources": sources}
+
+
+@router.post("/refresh/{source}")
+def refresh(source: str, request: Request):
+    """Manually trigger ingestion for one source (yahoo|weather|power|nass|news)
+    or 'all'. The reviewer-demo lever: fetch on demand and watch the board repaint.
+    Localhost-only: anything non-loopback could hammer the upstream feeds from
+    this machine's IP, so it 403s (it's a dev lever, not an API)."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "refresh is a local dev lever — localhost only")
+    from ..scheduler import refresh as run_refresh
+    results = run_refresh(source)
+    return {"triggered": source, "results": results}
+
+
+def _date_to_epoch_ms(d):
+    return int(datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+@router.get("/quotes")
+def quotes():
+    """Latest quote per symbol. Live (Yahoo) symbols carry mode 'delayed';
+    Euronext (no free feed) returns mode 'sim' so the frontend keeps simulating
+    them. Symbols not yet ingested also fall back to 'sim'."""
+    with db.connect() as conn:
+        rows = {r["symbol"]: r for r in conn.execute("SELECT * FROM latest_quotes").fetchall()}
+    out = []
+    for sym in YAHOO:
+        r = rows.get(sym)
+        if r and r["source"] == "yahoo":
+            out.append({
+                "symbol": sym,
+                "last": r["last"], "prevSettle": r["prev_settle"],
+                "dayHigh": r["day_high"], "dayLow": r["day_low"],
+                "volume": r["volume"], "oi": r["oi"], "month": r["month_label"],
+                "history": json.loads(r["history_json"]) if r["history_json"] else [],
+                "source": "yahoo", "mode": "delayed", "fetchedAt": r["fetched_at"],
+            })
+        else:
+            out.append({"symbol": sym, "source": "sim", "mode": "sim"})
+    return out
+
+
+@router.get("/bars/{symbol}")
+def bars(symbol: str, days: int = 260):
+    symbol = symbol.upper()
+    if symbol not in YAHOO:
+        raise HTTPException(404, f"unknown symbol {symbol}")
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT d, open, high, low, close FROM futures_bars "
+            "WHERE symbol = ? ORDER BY d DESC LIMIT ?", (symbol, days),
+        ).fetchall()
+    bars = [{"t": _date_to_epoch_ms(r["d"]), "o": r["open"], "h": r["high"],
+             "l": r["low"], "c": r["close"]} for r in reversed(rows)]
+    source = "yahoo" if bars else "sim"
+    return {"symbol": symbol, "source": source, "bars": bars}
+
+
+@router.get("/regions")
+def regions():
+    """Per-region weather anomalies + optional crop condition. Anomaly math
+    lives in ingestion.weather (P3); this reads the computed values it stores.
+    Returns a stable shape immediately so the frontend can bind early."""
+    from ..ingestion import weather  # local import: available once P3 lands
+    with db.connect() as conn:
+        cond = {}
+        for r in conn.execute(
+            "SELECT region_id, week_ending, commodity, state, pct_ge FROM crop_condition "
+            "WHERE (region_id, week_ending) IN "
+            "(SELECT region_id, MAX(week_ending) FROM crop_condition GROUP BY region_id)"
+        ).fetchall():
+            cond[r["region_id"]] = r
+        anomalies = weather.region_anomalies(conn)  # {region_id: {tempAnom, precipAnom, fetchedAt, sources}}
+    out = []
+    for reg in REGIONS:
+        c = cond.get(reg["id"])
+        a = anomalies.get(reg["id"], {})
+        out.append({
+            "name": reg["name"],
+            "tempAnom": a.get("tempAnom"), "precipAnom": a.get("precipAnom"),
+            "condition": ({"pctGE": c["pct_ge"], "week": c["week_ending"],
+                           "state": c["state"], "commodity": c["commodity"]} if c else None),
+            "sources": a.get("sources", {}), "fetchedAt": a.get("fetchedAt"),
+        })
+    return out
+
+
+# NOTE: GDELT's `sourcecountry` is the PUBLISHER's country, not the story's
+# geography — an EU-wheat story from a Chinese outlet would mislabel as "China".
+# On a commodity terminal a region chip reads as the growing/market region, so
+# we no longer surface sourcecountry as `region` (it's dropped → None below).
+# The honest upgrade is GDELT DOC 2.0 GKG V2Locations (geo entities from the
+# article body); until then the source domain already conveys the outlet.
+
+
+@router.get("/news")
+def news(limit: int = 30):
+    """Real GDELT headlines, newest first. impact is ALWAYS null for real
+    items — we do not fabricate directional tags. 'ago' is deliberately
+    client-computed from seendate so a long-open tab never shows a frozen age."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM news_items ORDER BY COALESCE(seendate,'') DESC LIMIT ?",
+            (max(1, min(limit, 100)),)).fetchall()
+    return [{"h": r["title"], "src": r["domain"], "url": r["url"],
+             "seendate": r["seendate"],
+             "commodity": r["commodity"],
+             "region": None,  # sourcecountry ≠ story geography — see note above
+             "impact": None, "source": "gdelt", "mode": "live",
+             "fetchedAt": r["fetched_at"]} for r in rows]
+
+
+@router.get("/cot")
+def cot_latest():
+    """Latest CFTC weekly positioning row per grain root. Roots that have not
+    printed a recent report (small markets drop below the CFTC reporting
+    threshold — oats does) surface their newest available week honestly."""
+    with db.connect() as conn:
+        rows = {r["root"]: r for r in conn.execute(
+            "SELECT root, report_date, mm_long, mm_short, mm_net, open_interest, fetched_at "
+            "FROM cot_reports WHERE (root, report_date) IN "
+            "(SELECT root, MAX(report_date) FROM cot_reports GROUP BY root)"
+        ).fetchall()}
+    return [{"root": root, "date": r["report_date"],
+             "mmNet": r["mm_net"], "mmLong": r["mm_long"], "mmShort": r["mm_short"],
+             "oi": r["open_interest"], "source": "cftc", "fetchedAt": r["fetched_at"]}
+            for root in COT_MARKETS for r in [rows.get(root)] if r]
+
+
+@router.get("/cot/{root}")
+def cot_series(root: str):
+    """~3y of weekly managed-money positioning for one grain root, oldest
+    first — feeds the net-position-vs-price chart."""
+    root = root.upper()
+    if root not in COT_MARKETS:
+        raise HTTPException(404, f"unknown root {root}")
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT report_date, mm_long, mm_short, mm_net, open_interest, fetched_at "
+            "FROM cot_reports WHERE root = ? ORDER BY report_date", (root,),
+        ).fetchall()
+    return {
+        "root": root,
+        "market": COT_MARKETS[root],
+        "source": "cftc",
+        "series": [{"date": r["report_date"], "mmNet": r["mm_net"], "mmLong": r["mm_long"],
+                    "mmShort": r["mm_short"], "oi": r["open_interest"]} for r in rows],
+        "fetchedAt": rows[-1]["fetched_at"] if rows else None,
+    }
+
+
+@router.get("/snd/{commodity}")
+def snd(commodity: str):
+    """USDA FAS PSD balance sheet for one commodity, keyed by market year.
+    World attributes are plain ('Production'); US ones are prefixed ('US
+    Production') — psd_data has no country dimension. Empty 'years' just means
+    the psd source has not run (no FAS_API_KEY or first fetch pending)."""
+    commodity = commodity.lower()
+    if commodity not in PSD_COMMODITIES:
+        raise HTTPException(404, f"unknown commodity {commodity}")
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT market_year, attribute, value, unit, fetched_at FROM psd_data "
+            "WHERE commodity = ? ORDER BY market_year, attribute", (commodity,),
+        ).fetchall()
+    years = {}
+    for r in rows:
+        years.setdefault(r["market_year"], {})[r["attribute"]] = {
+            "value": r["value"], "unit": r["unit"]}
+    return {
+        "commodity": commodity,
+        "source": "usda-fas",
+        "years": years,
+        "fetchedAt": max((r["fetched_at"] for r in rows), default=None),
+    }
+
+
+@router.get("/curve/{root}")
+def curve(root: str):
+    """Listed-month chain for one grain root, expiry order — the carry/
+    inversion panel. Same delayed unofficial Yahoo feed as the quotes board."""
+    root = root.upper()
+    if root not in CURVE_CYCLES:
+        raise HTTPException(404, f"unknown root {root}")
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT month_symbol, month_label, last, prev_settle, fetched_at "
+            "FROM curve_quotes WHERE root = ?", (root,),
+        ).fetchall()
+    rows = sorted(rows, key=lambda r: expiry_key(r["month_symbol"]))
+    return {
+        "root": root,
+        "source": "yahoo",
+        "mode": "delayed",
+        "chain": [{"symbol": r["month_symbol"], "label": r["month_label"],
+                   "last": r["last"], "prevSettle": r["prev_settle"]} for r in rows],
+        "fetchedAt": rows[-1]["fetched_at"] if rows else None,
+    }
+
+
+@router.get("/meta")
+def meta():
+    return {
+        "version": "0.1.0",
+        "mode": config.FEED_MODE,
+        "liveSymbols": LIVE_SYMBOLS,
+        "simSymbols": [s for s in YAHOO if not YAHOO[s]],
+        "regions": [r["name"] for r in REGIONS],
+        "nassConfigured": bool(config.NASS_API_KEY),
+    }

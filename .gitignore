@@ -1,0 +1,14 @@
+# Python backend
+backend/.venv/
+backend-venv/
+__pycache__/
+*.pyc
+
+# Local data + secrets (never commit)
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# macOS
+.DS_Store

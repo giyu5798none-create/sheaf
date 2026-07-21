@@ -1,0 +1,64 @@
+// Minimal hash router with an auth guard. Logged out → only the landing
+// (#/home) is reachable; logged in → #/home redirects to the markets desk.
+// Each page module exports render(el, params).
+
+import { isLoggedIn } from "./auth.js";
+
+const routes = [];
+let pageCtrl = null;
+
+// Routes reachable without an account.
+const PUBLIC = new Set(["home"]);
+
+export function route(pattern, render) {
+  routes.push({ pattern, render });
+}
+
+// Signal aborted on every navigation — pages hang window listeners on it
+// so tick subscriptions don't pile up across route changes.
+export function pageSignal() {
+  return pageCtrl?.signal;
+}
+
+export function parseHash() {
+  // Strip any ?query (e.g. #/upgrade?feature=charts) before matching routes —
+  // the query is read separately by the page (see paywall.featureFromHash).
+  const hash = location.hash.replace(/^#\/?/, "").split("?")[0] || "home";
+  return hash.split("/").filter(Boolean);
+}
+
+export function navigate() {
+  const segs = parseHash();
+  // Auth guard — redirect via hash reentry (same pattern as the fallback below).
+  if (!isLoggedIn() && !PUBLIC.has(segs[0])) { location.hash = "#/home"; return; }
+  // (#/home now renders the dashboard for logged-in users — no redirect to markets.)
+  const view = document.getElementById("view");
+  pageCtrl?.abort();
+  pageCtrl = new AbortController();
+  for (const { pattern, render } of routes) {
+    const p = pattern.split("/");
+    if (p.length !== segs.length) continue;
+    const params = {};
+    let ok = true;
+    p.forEach((seg, i) => {
+      if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(segs[i]);
+      else if (seg !== segs[i]) ok = false;
+    });
+    if (!ok) continue;
+    render(view, params);
+    markNav(p[0]);
+    view.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+    return;
+  }
+  location.hash = "#/home";
+}
+
+function markNav(root) {
+  // Pages live in the sidebar rail (src/sidebar.js); null-safe (may be empty on boot).
+  document.querySelectorAll("#gf-sb-nav [data-route]").forEach((a) => {
+    if (a.dataset.route === (root === "contract" ? "markets" : root)) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  document.documentElement.dataset.page = root; // sidebar paint reads this for the active link
+}

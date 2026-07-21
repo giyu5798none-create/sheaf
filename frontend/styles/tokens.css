@@ -1,0 +1,101 @@
+/* Sheaf design tokens — professional terminal.
+   Single CHROME theme: grey monochrome modeled on the login modal
+   (#121212 card / #333 inputs / white dot-matrix).
+   Direction (up/down) colors are validator-checked and SHARED —
+   see docs/design.md. Components reference roles, never raw hex. */
+
+:root {
+  color-scheme: dark;
+
+  /* ── CHROME: silver monochrome, data colors do the talking ── */
+
+  /* Surfaces — neutral near-black (never pure #000) */
+  --page: #050505;
+  --surface-1: #0c0c0d;
+  --surface-2: #121214;
+  --surface-3: #1a1a1d;
+  --border: rgba(235, 235, 240, 0.08);
+  --border-strong: rgba(235, 235, 240, 0.16);
+  --border-faint: rgba(235, 235, 240, 0.05);
+  --gridline: #17171a;
+
+  /* Hero / panel gradients + ambient glows — faint silver mist only */
+  --hero-a: #0b0b0c;
+  --hero-b: #141416;
+  --hero-c: #23262c;
+  --glow-a: rgba(200, 205, 214, 0.07);
+  --glow-b: rgba(200, 205, 214, 0.03);
+
+  /* Ink */
+  --text-primary: #ececec;
+  --text-secondary: #a3a3a8;
+  --text-muted: #74747c;
+
+  /* Accent — chrome silver */
+  --accent: #c7ccd6;          /* text-capable silver tint */
+  --accent-strong: #e8eaf0;   /* fills, canvas, marks — chrome */
+  --accent-ink: #14161a;      /* text on silver fills */
+  --accent-soft: rgba(200, 205, 214, 0.12);
+  --ring: #c7ccd6;
+
+  /* Canvas field (r,g,b for hero/gate animations) */
+  --field-rgb: 200, 205, 214;
+
+  --flat: #a3a3a8;
+  --flat-mark: #74747c;
+  --pole-neutral: #1b1b1e;
+  --status-closed: #74747c;
+  --tag-neutral-bg: rgba(163, 163, 168, 0.12);
+
+  /* ── SHARED across all themes (validated set — do not theme these) ── */
+
+  /* Price direction — text tokens (validated ≥4.5:1 on near-black surfaces) */
+  --up: #4ade80;
+  --down: #f97066;
+
+  /* Price direction — mark tokens (candles, sparklines) */
+  --up-mark: #16a34a;
+  --down-mark: #ef4444;
+
+  /* Filled change cells (terminal board) — white ink validated on all */
+  --fill-up: #15803d;
+  --fill-down: #b91c1c;
+
+  /* Diverging heatmap poles */
+  --pole-up: #15803d;
+  --pole-down: #b91c1c;
+
+  /* Status */
+  --status-open: #4ade80;
+
+  /* Impact tags */
+  --tag-bull-bg: rgba(74, 222, 128, 0.12);
+  --tag-bear-bg: rgba(249, 112, 102, 0.12);
+
+  /* Fixed ink over dark hero gradients (identical in all themes) */
+  --ink-hero: #f2f5ef;
+  --ink-hero-rgb: 242, 245, 239;
+  --up-rgb: 74, 222, 128;
+  --down-rgb: 249, 112, 102;
+  --pill-up-ink: #baf3cd;
+  --pill-down-ink: #ffc4be;
+
+  /* Type */
+  --font-display: "Space Grotesk", "Fira Sans", system-ui, sans-serif;
+  --font-ui: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-num: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing (4pt) */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-12: 48px;
+
+  --radius-lg: 16px;
+  --radius: 11px;
+  --radius-sm: 7px;
+  --radius-pill: 999px;
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.55);
+  --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.5);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
