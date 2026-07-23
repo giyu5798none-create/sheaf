@@ -1,5 +1,7 @@
 """Account auth — stdlib crypto only (pbkdf2_hmac + secrets + hmac), opaque
-session tokens in SQLite (revocable logout, no key management). Local demo
+session tokens in SQLite (revocable logout, no key management). Only
+sha256(token) is stored at rest (see _token_hash); sessions expire after
+_SESSION_DAYS with a sliding refresh on use. Local demo
 product: runs over plain HTTP on localhost; documented limitation.
 
 Endpoints (prefix /api/auth): signup, login, me, logout, upgrade,
@@ -101,9 +103,21 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _sid(token):
-    """Public session id for list/revoke — raw tokens never leave the server."""
-    return hashlib.sha256(token.encode()).hexdigest()[:16]
+def _token_hash(token):
+    """sha256 hex of a raw bearer — the ONLY form that ever touches the DB
+    (C1): a leaked or backed-up SQLite file then holds nothing replayable.
+    Plain sha256 with no salt/stretching is the right tool here — tokens are
+    256-bit uniform random (preimage search is infeasible, unlike guessable
+    passwords, which get PBKDF2), and a deterministic digest keeps session
+    lookup an indexed point query."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _sid(token_hash):
+    """Public session id for list/revoke — first 16 hex chars of the STORED
+    hash. Byte-identical to the pre-C1 sha256(raw)[:16], so client-visible
+    sids survived the hash-at-rest migration unchanged."""
+    return token_hash[:16]
 
 
 def _check_password(row, password):
@@ -111,12 +125,14 @@ def _check_password(row, password):
 
 
 def _new_session(conn, user_id, user_agent=None):
+    # The raw token exists only in this return value (→ login/signup response
+    # → client storage); the row stores its hash.
     token = secrets.token_urlsafe(32)
     now = _now()
     conn.execute(
         "INSERT INTO sessions (token, user_id, created_at, expires_at, user_agent, last_seen) "
         "VALUES (?, ?, ?, ?, ?, ?)",
-        (token, user_id, now.isoformat(timespec="seconds"),
+        (_token_hash(token), user_id, now.isoformat(timespec="seconds"),
          (now + timedelta(days=_SESSION_DAYS)).isoformat(timespec="seconds"),
          user_agent[:250] if user_agent else None,
          now.isoformat(timespec="seconds")),
@@ -130,32 +146,70 @@ def _bearer(authorization):
     return authorization[7:].strip()
 
 
-def _user_for_token(conn, token):
-    # Aliases MANDATORY: orgs.created_at would collide with users.created_at.
-    # LEFT JOIN keeps this 1:1 (org_members.user_id is the PK) — org_* is NULL
-    # for users without an org.
-    row = conn.execute(
-        "SELECT s.token, s.expires_at, s.last_seen, u.id, u.email, u.tier, u.created_at, "
+def _account_state(conn, user_id):
+    """THE user→account resolver (review DEBT-8): the one query owning the
+    users ⟕ org join whose row feeds _effective_tier/_org_out. login and
+    _user_for_token (hence every bearer endpoint, require_pro included) read
+    this shape — resolving tier/org anywhere else lets the copies drift,
+    which in security code means the paywall and the account disagree.
+    Aliases MANDATORY: orgs.created_at would collide with users.created_at.
+    LEFT JOIN stays 1:1 (org_members.user_id is the PK) — org_* is NULL for
+    users without an org."""
+    return conn.execute(
+        "SELECT u.id, u.email, u.tier, u.created_at, "
         "u.display_name, u.trial_started_at, u.trial_ends_at, "
         "om.org_id, om.role AS org_role, o.name AS org_name, "
         "o.plan AS org_plan, o.seat_limit AS org_seat_limit "
-        "FROM sessions s JOIN users u ON u.id = s.user_id "
+        "FROM users u "
         "LEFT JOIN org_members om ON om.user_id = u.id "
-        "LEFT JOIN orgs o ON o.id = om.org_id WHERE s.token = ?",
-        (token,),
+        "LEFT JOIN orgs o ON o.id = om.org_id WHERE u.id = ?",
+        (user_id,),
     ).fetchone()
-    if not row:
+
+
+def _user_for_token(conn, token):
+    """Resolve a raw bearer to its account row, or raise the uniform 401s.
+    Lookup is by _token_hash — hashing the attacker-controlled probe BEFORE
+    the indexed equality means timing reveals nothing about stored digests,
+    so no constant-time ceremony is needed on the SQL match itself."""
+    th = _token_hash(token)
+    s = conn.execute(
+        "SELECT user_id, expires_at, last_seen FROM sessions WHERE token = ?",
+        (th,),
+    ).fetchone()
+    if not s:
         raise HTTPException(401, "invalid session")
-    if row["expires_at"] < _now().isoformat(timespec="seconds"):
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+    now = _now()
+    now_s = now.isoformat(timespec="seconds")
+    if s["expires_at"] < now_s:
+        # Lazy purge on presentation; purge_expired_sessions sweeps the rows
+        # that never get presented again. Deleted on a SEPARATE connection:
+        # the 401 raise unwinds the caller's transaction (db.connect commits
+        # only on clean exit), which would silently roll back a DELETE issued
+        # on `conn` — the pre-C1 code did exactly that, so its lazy purge
+        # never stuck.
+        with db.connect() as purge_conn:
+            purge_conn.execute("DELETE FROM sessions WHERE token = ?", (th,))
         raise HTTPException(401, "session expired")
+    sets, vals = [], []
     # Throttled activity touch — at most one write per session per 5 minutes,
     # and every authed endpoint (including /me on boot) refreshes it for free.
-    now = _now()
-    ls = row["last_seen"]
+    ls = s["last_seen"]
     if not ls or (now - datetime.fromisoformat(ls)).total_seconds() > 300:
-        conn.execute("UPDATE sessions SET last_seen = ? WHERE token = ?",
-                     (now.isoformat(timespec="seconds"), token))
+        sets.append("last_seen = ?")
+        vals.append(now_s)
+    # Sliding expiry: active sessions stay alive (_SESSION_DAYS from last
+    # use), but rewriting the stamp per request would mean a write on every
+    # authed call — refresh only once it has drifted ≥1 day below full.
+    if s["expires_at"] < (now + timedelta(days=_SESSION_DAYS - 1)).isoformat(timespec="seconds"):
+        sets.append("expires_at = ?")
+        vals.append((now + timedelta(days=_SESSION_DAYS)).isoformat(timespec="seconds"))
+    if sets:
+        conn.execute("UPDATE sessions SET " + ", ".join(sets) + " WHERE token = ?",
+                     (*vals, th))
+    row = _account_state(conn, s["user_id"])
+    if not row:
+        raise HTTPException(401, "invalid session")  # user vanished mid-flight
     return row
 
 
@@ -181,6 +235,16 @@ def _org_out(row):
         return None
     return {"id": row["org_id"], "name": row["org_name"], "role": row["org_role"],
             "plan": row["org_plan"], "seatLimit": row["org_seat_limit"]}
+
+
+def purge_expired_sessions():
+    """Daily scheduler sweep: expired sessions already die lazily when
+    presented (_user_for_token), but a token never presented again would sit
+    in the table forever. Returns the delete count for the scheduler log."""
+    with db.connect() as conn:
+        cur = conn.execute("DELETE FROM sessions WHERE expires_at < ?",
+                           (_now().isoformat(timespec="seconds"),))
+        return cur.rowcount
 
 
 def require_pro(authorization: str = Header(default=None)):
@@ -233,7 +297,7 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
     email = creds.email.strip().lower()
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT id, pw_hash, salt, tier, display_name, trial_ends_at FROM users WHERE email = ?",
+            "SELECT id, pw_hash, salt FROM users WHERE email = ?",
             (email,)
         ).fetchone()
         # Same 401 for unknown email and bad password — no account enumeration.
@@ -241,28 +305,14 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
             log.info("failed login for %s from %s", _mask_email(email), _client_ip(request))
             raise HTTPException(401, "invalid credentials")
         token = _new_session(conn, row["id"], user_agent)
-        tier = row["tier"]
-        display_name = row["display_name"]
-        # Build client state directly (never round-trips /me): re-query the
-        # membership by user id and fold it into effectiveTier + org.
-        m = conn.execute(
-            "SELECT om.org_id, om.role AS org_role, o.name AS org_name, o.plan AS org_plan, "
-            "o.seat_limit AS org_seat_limit FROM org_members om JOIN orgs o ON o.id = om.org_id "
-            "WHERE om.user_id = ?",
-            (row["id"],),
-        ).fetchone()
-        state = {
-            "tier": tier,
-            "trial_ends_at": row["trial_ends_at"],
-            "org_id": m["org_id"] if m else None,
-            "org_role": m["org_role"] if m else None,
-            "org_name": m["org_name"] if m else None,
-            "org_plan": m["org_plan"] if m else None,
-            "org_seat_limit": m["org_seat_limit"] if m else None,
-        }
-    return {"token": token, "user": {"email": email, "tier": tier, "displayName": display_name,
-                                     "effectiveTier": _effective_tier(state), "org": _org_out(state),
-                                     "trialEndsAt": row["trial_ends_at"]}}
+        # Build client state directly (never round-trips /me) from the shared
+        # resolver — login agrees with /me about tier/org by construction
+        # (DEBT-8: this used to hand-duplicate the org join here).
+        acct = _account_state(conn, row["id"])
+    return {"token": token, "user": {"email": email, "tier": acct["tier"],
+                                     "displayName": acct["display_name"],
+                                     "effectiveTier": _effective_tier(acct), "org": _org_out(acct),
+                                     "trialEndsAt": acct["trial_ends_at"]}}
 
 
 @router.get("/me")
@@ -281,7 +331,7 @@ def logout(authorization: str = Header(default=None)):
     token = _bearer(authorization)
     with db.connect() as conn:
         _user_for_token(conn, token)  # 401 if not a live session
-        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.execute("DELETE FROM sessions WHERE token = ?", (_token_hash(token),))
     return {"ok": True}
 
 
@@ -360,7 +410,7 @@ def change_password(body: PasswordChange, authorization: str = Header(default=No
         # Standard hygiene: revoke every OTHER session, keep this one alive so
         # the user isn't logged out mid-flow.
         cur = conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
-                           (row["id"], token))
+                           (row["id"], _token_hash(token)))
         revoked = cur.rowcount
     return {"ok": True, "revokedOthers": revoked}
 
@@ -368,6 +418,7 @@ def change_password(body: PasswordChange, authorization: str = Header(default=No
 @router.get("/sessions")
 def list_sessions(authorization: str = Header(default=None)):
     token = _bearer(authorization)
+    th = _token_hash(token)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
         rows = conn.execute(
@@ -381,7 +432,9 @@ def list_sessions(authorization: str = Header(default=None)):
         "expiresAt": r["expires_at"],
         "lastSeen": r["last_seen"],
         "userAgent": r["user_agent"],
-        "current": r["token"] == token,
+        # compare_digest per the secrets-handling constraint — a plain == on a
+        # value derived from the caller's bearer is a (theoretical) timing tell.
+        "current": hmac.compare_digest(r["token"], th),
     } for r in rows]}
 
 
@@ -390,14 +443,18 @@ def revoke_session(sid: str, authorization: str = Header(default=None)):
     token = _bearer(authorization)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
-        # Match the public sid in Python — SQLite can't sha256.
-        match = next((r["token"] for r in conn.execute(
-            "SELECT token FROM sessions WHERE user_id = ?", (row["id"],)
-        ) if _sid(r["token"]) == sid), None)
+        # sid = stored-hash[:16], so this is a plain prefix query now (pre-C1
+        # it needed a Python-side sha256 loop). The sid is public, not a
+        # secret — no constant-time ceremony on the match itself.
+        match = conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ? AND substr(token, 1, 16) = ?",
+            (row["id"], sid),
+        ).fetchone()
         if not match:
             raise HTTPException(404, "unknown session")
-        conn.execute("DELETE FROM sessions WHERE token = ?", (match,))
-    return {"ok": True, "current": match == token}  # current=True means the caller logged out
+        conn.execute("DELETE FROM sessions WHERE token = ?", (match["token"],))
+    # current=True means the caller logged out
+    return {"ok": True, "current": hmac.compare_digest(match["token"], _token_hash(token))}
 
 
 @router.delete("/sessions")
@@ -406,7 +463,7 @@ def revoke_other_sessions(authorization: str = Header(default=None)):
     with db.connect() as conn:
         row = _user_for_token(conn, token)
         cur = conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
-                           (row["id"], token))
+                           (row["id"], _token_hash(token)))
         revoked = cur.rowcount
     return {"ok": True, "revoked": revoked}
 

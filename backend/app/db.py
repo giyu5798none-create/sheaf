@@ -2,6 +2,7 @@
 concurrent scheduler-write / API-read, row_factory for dict rows, generic
 upsert, and the ingest_log writer every connector uses. No ORM (scale is
 trivial and the schema is stable)."""
+import hashlib
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -53,6 +54,14 @@ def _migrate(conn):
         conn.execute("ALTER TABLE sessions ADD COLUMN user_agent TEXT")
     if "last_seen" not in s:
         conn.execute("ALTER TABLE sessions ADD COLUMN last_seen TEXT")
+    # C1: sessions.token now stores sha256 hex (64 chars) instead of the raw
+    # 43-char token_urlsafe bearer. Hash any pre-C1 rows in place so existing
+    # logins survive — the review notes wiping the table is acceptable
+    # pre-launch, but migrating is one loop and nobody gets logged out. The
+    # length guard makes this a no-op once all rows are hashed.
+    for r in conn.execute("SELECT token FROM sessions WHERE length(token) != 64").fetchall():
+        conn.execute("UPDATE sessions SET token = ? WHERE token = ?",
+                     (hashlib.sha256(r["token"].encode()).hexdigest(), r["token"]))
 
 
 def upsert(conn, table, row, conflict_cols):

@@ -91,10 +91,13 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-  token      TEXT PRIMARY KEY,            -- secrets.token_urlsafe(32), opaque + revocable
+  token      TEXT PRIMARY KEY,            -- sha256 hex of the raw bearer (C1: hashed at
+                                          -- rest, so a leaked DB file holds nothing
+                                          -- replayable; raw lives only in the client)
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,               -- +30 days; lazily purged on validate
+  expires_at TEXT NOT NULL,               -- +30 days, slides on use (≤1 write/day);
+                                          -- lazy-purged on validate + daily sweep
   user_agent TEXT,                        -- truncated at login, drives the devices list
   last_seen  TEXT                         -- touched (throttled) on authed calls
 );

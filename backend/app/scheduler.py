@@ -11,6 +11,7 @@ P4 adds cot (weekly, Fri evening ET after the CFTC release), psd (monthly,
 post-WASDE), curve (30 min while CBOT open).
 """
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -19,10 +20,13 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from . import db
+from .auth import purge_expired_sessions
 from .ingestion import base
 from .ingestion.connectors import (yahoo_futures, open_meteo, nasa_power, nass_quickstats,
                                    gdelt, cftc_cot, usda_psd, curve_chain)
 from .market_hours import cbot_open
+
+log = logging.getLogger("grainflow.scheduler")
 
 _scheduler = None
 
@@ -133,6 +137,14 @@ async def _curve_job():
     await _to_thread(_ingest, "curve", "curve", curve_chain.fetch)
 
 
+async def _sessions_job():
+    # C1 hygiene: the lazy purge in _user_for_token only catches tokens that
+    # get presented again — sweep the abandoned ones daily.
+    purged = await _to_thread(purge_expired_sessions)
+    if purged:
+        log.info("purged %d expired session(s)", purged)
+
+
 def _table_empty(table):
     with db.connect() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
@@ -187,6 +199,10 @@ def start_scheduler():
                   id="psd", max_instances=1, coalesce=True)
     sched.add_job(_curve_job, IntervalTrigger(minutes=30), id="curve",
                   max_instances=1, coalesce=True)
+    # Session hygiene (C1) — not an ingestion source, so it lives outside
+    # SOURCES; daily off-peak UTC like the other maintenance crons.
+    sched.add_job(_sessions_job, CronTrigger(hour=7, minute=30, timezone="UTC"),
+                  id="sessions_cleanup", max_instances=1, coalesce=True)
     sched.add_job(_bootstrap_job,
                   DateTrigger(run_date=datetime.now(timezone.utc) + timedelta(seconds=2)),
                   id="bootstrap")

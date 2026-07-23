@@ -3,6 +3,87 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C1 — Session tokens hashed at rest, sliding expiry, one tier resolver
+
+Finding first (same pattern as A3's stale "likely none"): the review's
+"sessions also have no expiry" was out of date — `expires_at` (+30 days,
+checked on lookup, 401 "session expired") has been in the schema and
+`_user_for_token` since the initial import. What was genuinely missing from
+the expiry story: a sliding refresh and a periodic sweep. The core finding
+stood in full, though: tokens sat RAW in `sessions.token`.
+
+Hash at rest: new `_token_hash()` (sha256 hex) — the only form that touches
+the DB; the raw bearer exists in the login/signup response and the client's
+storage, nowhere else. Plain unsalted sha256 is deliberate and commented:
+tokens are 256-bit uniform random (preimage search infeasible — unlike
+passwords, which keep PBKDF2), and a deterministic digest keeps lookup an
+indexed point query. All session SQL now speaks hash: create, `_user_for_token`,
+logout, password-change revoke-others, list, revoke-by-sid (now a
+`substr(token,1,16)` prefix point query instead of the old Python-side sha256
+loop — the sid is public, no constant-time ceremony), revoke-others. The
+current-session flags compare via `hmac.compare_digest` per the constraint.
+Timing note commented in-file: the attacker-controlled probe is hashed BEFORE
+the SQL equality, so the index comparison reveals nothing about stored digests.
+
+**Migration deviation: hashed in place, not wiped.** The prompt allows deleting
+all rows pre-launch; instead `db._migrate` rewrites any non-64-char row to its
+sha256 (idempotent via the length guard, dry-run on a DB copy first — 9 legacy
+sessions across 5 users migrated, zero lost, re-run is a no-op). Nobody gets
+logged out. Free bonus of the scheme: public sids are stable across the
+migration, because the old sid was `sha256(raw)[:16]` and the new one is
+`stored_hash[:16]` — the same bytes. Hence ZERO frontend changes and no bundle
+regen this prompt.
+
+Expiry completed: `_user_for_token` now slides `expires_at` (+30d from last
+use) at most once per day — it refreshes only once the stamp has drifted ≥1
+day below full, folded into the same throttled UPDATE as the `last_seen`
+touch, so steady traffic still costs ≤1 write per 5 min and the slide ≤1/day.
+`purge_expired_sessions()` (auth.py owns it; returns the count) runs as
+`sessions_cleanup`, a daily 07:30 UTC CronTrigger in scheduler.py registered
+exactly like the other jobs — deliberately outside SOURCES (not an ingestion
+source; log line on purge instead of ingest_log rows).
+
+Real pre-existing bug found by the verify run, then fixed: the lazy
+delete-on-expiry NEVER COMMITTED. `db.connect()` commits only on clean exit,
+and the expiry branch raises 401 right after its DELETE — the exception
+unwound the transaction and silently rolled the delete back (pre-C1 code had
+the identical shape, so its "lazily purged on validate" comment was never
+true; externally invisible because the row kept 401ing). The purge now runs
+on its own connection, immune to the caller's unwind — proven by re-run
+(sweep afterwards finds only the deliberately-expired row, purged=1).
+
+DEBT-8: new `_account_state(conn, user_id)` is THE user→account resolver —
+the one query owning the users ⟕ org_members ⟕ orgs join that feeds
+`_effective_tier`/`_org_out`. `_user_for_token` resolves session → user_id →
+`_account_state`; login drops its hand-duplicated org join + fake state dict
+(its SELECT slims to id/pw_hash/salt) and builds the response from the same
+resolver, so login and /me agree by construction; `require_pro` (A1) rides it
+transitively via `_user_for_token`. alerts/watchlists/prefs/orgs needed zero
+changes — they already funnel through `_user_for_token`.
+
+Verified: 34/34 scripted matrix against the live backend — signup token works
+on /me; every stored token is 64-char hex; the raw token is NOT in the DB and
+sha256(raw) IS; two-session list with correct sids + exactly one `current`;
+bogus sid 404; revoke-by-sid kills the other token (401 after); password
+change revokes exactly the others, keeps the caller; logout → 401 "invalid
+session"; forced-past `expires_at` → 401 "session expired" + row actually
+gone; aged stamp slides to ~now+30d and does NOT rewrite on immediate reuse;
+sweep purges an expired row that was never re-presented; free→403/trial→200
+on /api/cot plus watchlist+alerts smoke (regression on the new resolver
+path); uniform 401 shapes byte-identical; the 9 legacy sessions untouched.
+`sessions_cleanup` visible in the APScheduler startup log. Browser walk at
+4173: signup modal → account page Sessions section renders both devices
+(curl session + THIS DEVICE), Revoke removes it live, sidebar logout lands on
+the landing page — errwatch `getErrorSummary()` empty throughout. QA
+throwaways deleted (cascade-verified). The prompt's literal VERIFY block was
+then run as written: `sqlite3 grainflow.db "SELECT token FROM sessions LIMIT
+3"` prints three 64-char lowercase-hex digests (all 9 rows length 64) — safe
+to display precisely because hashes at rest are non-replayable, which is the
+property under test — and the scripted matrix re-ran 34/34 against the
+committed code. pytest is not present yet, so per the VERIFY's own "(if
+present)" the coverage for hash-at-rest / expiry / sliding refresh / the
+unified resolver goes in with D1, alongside A2's trial and A3's cap tests.
+
 ## 2026-07-23 · B3 — Global error visibility (so the next storm can't hide)
 
 New `frontend/src/errwatch.js` (~80 lines, named exports, zero deps), imported
