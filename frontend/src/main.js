@@ -1,3 +1,6 @@
+// errwatch first, on purpose: it installs the window error hooks at module
+// evaluation, before any other module gets a chance to throw (review B3).
+import "./errwatch.js";
 import { route, navigate } from "./router.js";
 import { renderMarketStatus, renderTicker } from "./components.js";
 import { contracts, bySymbol, tickerSymbols, startTicks, setMicroTicks } from "./data.js";

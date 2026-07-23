@@ -58,12 +58,18 @@ def canon(importer_key, spec):
     return os.path.normpath(os.path.join(base, spec)).replace("\\", "/")
 
 IMPORT_RE = re.compile(r'^\s*import\s*\{([^}]*)\}\s*from\s*["\']([^"\']+)["\']\s*;?\s*$')
+# Side-effect import (`import "./errwatch.js";`) — evaluate the module, bind nothing.
+BARE_IMPORT_RE = re.compile(r'^\s*import\s*["\']([^"\']+)["\']\s*;?\s*$')
 EXPORT_DECL_RE = re.compile(r'^(\s*)export\s+((?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*))')
 
 def transform(key, src):
     out_lines = []
     exported = []
     for line in src.split("\n"):
+        mb = BARE_IMPORT_RE.match(line)
+        if mb:
+            out_lines.append(f'  __require("{canon(key, mb.group(1))}");')
+            continue
         m = IMPORT_RE.match(line)
         if m:
             names_raw, spec = m.group(1), m.group(2)

@@ -3,6 +3,49 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · B3 — Global error visibility (so the next storm can't hide)
+
+New `frontend/src/errwatch.js` (~80 lines, named exports, zero deps), imported
+FIRST in main.js so its hooks install at module evaluation, before any other
+module gets a chance to throw. Window `error` + `unhandledrejection` listeners
+capture into an in-memory dedup table keyed on message + source line; after 3
+repeats of a signature within a 60s window it logs ONE consolidated
+`console.warn` with the running count, then stays silent until the window
+rolls — visibility without adding to the noise. `getErrorSummary()` returns
+the table (message/source/count/first/last) for debugging. Listener bodies are
+try/caught so the watcher can never become a storm itself.
+
+Dev badge ("⚠ N js errors — see console", click → `console.table` of the
+summary) mounts ONLY when hostname is localhost/127.0.0.1 — capture still runs
+on file:// and deployed hosts (summary reachable from devtools) but nothing
+user-visible ever mounts there. Placement notes: bottom-CENTER (left rail owns
+bottom-left, the toast stack owns bottom-right), z-index 480 (above the pw
+overlays at 300 and the gate). Styled inline with tokens.css variables plus
+hard fallbacks — deliberate: the badge must render even when app.css never
+loaded or the app failed to mount, exactly the situations it exists to
+surface. No network reporting — a marked TODO(F5 telemetry) hook sits where
+the beacon will go.
+
+`tools/build_share.py` grew a BARE_IMPORT_RE branch (side-effect
+`import "./x.js"` → `__require(...)`) — the transform previously only handled
+`import { } from` lines and would have leaked the raw statement into the
+bundle (the v1 SyntaxError class).
+
+Verified per the prompt's VERIFY block, in the served app: baseline boot =
+empty summary (clean). A temporary throwing gf:tick handler + synthetic tick
+bursts (natural background ticks piled on): 7 throws collapsed to ONE
+signature, exactly ONE consolidated warn fired at repeat 3 (console.warn
+patched to capture — the pane console can't see warns), hits 4+ stayed
+silent while the count kept climbing (16 by teardown, still one warn); badge
+mounted with a live count and correct pluralization; click → console.table
+called once with the table. `Promise.reject` ×3 → its own signature + its own
+single warn. Non-localhost simulated by editing the hostname check
+(127.0.0.1→127.0.0.2), reload: 4 errors CAPTURED, badge NEVER mounted;
+check restored, reload, badge back. Temporary instruments all removed. Share
+bundle regen (45 modules, 0 leaked imports, errwatch required first in main's
+factory) executes clean on a foreign origin — and shows NO badge on
+127.0.0.1, which is now itself the proof of a zero-uncaught-error boot.
+
 ## 2026-07-23 · B2 — Overlays tear down on navigation (blank-page bug)
 
 Mechanism confirmed by live repro first, not assumed. Ruled OUT the in-page
