@@ -217,6 +217,7 @@ export const WIDGETS = {
     },
     onTick(el, widget, detail) {
       const c = bySymbol(detail.symbol);
+      if (!c) return; // unknown symbols must never throw in the tick hot path
       const tr = body(el).querySelector(`tr[data-sym="${c.symbol}"]`);
       if (!tr) return;
       updateTerminalRow(tr, c);

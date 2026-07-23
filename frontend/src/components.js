@@ -454,13 +454,22 @@ function tickerItem(c) {
   </a>`;
 }
 
+// Ticker hosts → their live gf:tick controller (candles.js idiom) so a
+// re-render into the same element replaces its listener instead of stacking.
+const tickerCtrls = new WeakMap();
+
 export function renderTicker(el, contracts) {
   const row = contracts.map(tickerItem).join("");
   // duplicated track = seamless loop; duration ∝ item count keeps speed constant
   el.innerHTML = `<div class="ticker-track" style="animation-duration:${Math.max(30, contracts.length * 3.2)}s">${row}${row}</div>`;
 
+  tickerCtrls.get(el)?.abort();
+  const ctrl = new AbortController();
+  tickerCtrls.set(el, ctrl);
   window.addEventListener("gf:tick", (ev) => {
+    if (!el.isConnected) { ctrl.abort(); return; } // host left the DOM — tear down
     const c = contracts.find((k) => k.symbol === ev.detail.symbol);
+    if (!c) return; // gf:tick fires for every symbol; the tape renders a subset
     el.querySelectorAll(`[data-tick="${c.symbol}"]`).forEach((a) => {
       const dir = direction(c.chg);
       a.querySelector(".ti-last").textContent = formatPrice(c, c.last);
@@ -471,5 +480,5 @@ export function renderTicker(el, contracts) {
       void a.offsetWidth; // restart animation
       a.classList.add(ev.detail.dir === "up" ? "flash-up" : "flash-down");
     });
-  });
+  }, { signal: ctrl.signal });
 }

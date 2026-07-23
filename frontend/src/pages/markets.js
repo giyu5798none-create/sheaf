@@ -181,6 +181,7 @@ export function render(el) {
   // cursor. Order changes only on a header click or a full board render.
   window.addEventListener("gf:tick", (ev) => {
     const c = contracts.find((k) => k.symbol === ev.detail.symbol);
+    if (!c) return; // unknown symbols must never throw in the tick hot path
     if (FX_SYMS.has(c.symbol)) {
       const rows = el.querySelector("#fx-rows");
       if (rows) rows.innerHTML = fxPairs().map(fxRow).join("");

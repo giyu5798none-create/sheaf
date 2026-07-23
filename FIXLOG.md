@@ -3,6 +3,58 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · B1 — Ticker error storm: null guard + listener lifecycle
+
+Reproduced first: one synthetic `gf:tick` for an off-tape symbol (ZM) threw
+the review's exact `TypeError: Cannot read properties of undefined (reading
+'symbol')` at components.js:464. The tape renders the 18 curated
+`tickerSymbols`, but `gf:tick` fires for all ~48 hydrating live symbols, and
+`renderTicker`'s window listener dereferenced `contracts.find(...)` unguarded —
+every off-tape tick threw, ~30 per refresh cycle plus micro-ticks.
+
+The fix, per the prompt: early-return when `find()` misses, and the listener
+now hangs on a per-host AbortController (`tickerCtrls` WeakMap — the
+candles.js idiom): re-rendering into the same element aborts the previous
+listener before adding one, and a tick arriving after the host has left the
+DOM self-aborts via `el.isConnected` (the pattern the file's `gf:watchlist`
+repaint already uses). One honest nuance: `renderTicker` currently runs once
+at boot (main.js:89) and never on navigation, so listeners weren't stacking
+in practice — the lifecycle is now a property of the ticker itself rather
+than of its lone call site.
+
+Sibling audit (every `gf:tick`/`gf:data` registration in frontend/src): all
+page listeners ride the router's `pageSignal` (or widget `ctx.signal`)
+teardown, and nearly all guard before dereferencing — alerts.js's
+module-scope listener is registered exactly once by design and exits via its
+armed-index. Two spots shared the ticker's unguarded-deref shape and got the
+same one-line guard: pages/markets.js:183 (`contracts.find(...)` →
+`FX_SYMS.has(c.symbol)` with no null check) and the board widget's `onTick`
+in widgets.js (`bySymbol(...)` dereferenced before its row guard — not an
+addEventListener registration, but the same crash class on the same dispatch
+path). Both can only miss if a tick ever carries an out-of-universe symbol —
+impossible today, one contract-list edit away forever. No restructuring.
+
+Verified in the served app: pre-fix repro threw; the identical dispatch
+post-fix is silent and the on-tape ZC cell still updates and flashes.
+Lifecycle proven behaviorally — three `renderTicker` calls into one host,
+then one tick → the listener body ran exactly once (counting `find` shim;
+a leak would read three), and after `host.remove()` further ticks never
+reach it. Then the prompt's VERIFY block, literally: sat on #/markets
+through 3 full quote refresh cycles (tick counter 62 → 112 → 161 — each
++48 step is one whole live-symbol hydration), then home → markets →
+contract → back plus six more route changes. Zero errors of any kind.
+`getEventListeners` exists only inside the DevTools console, so the count
+check ran as instrumentation instead: patched window.addEventListener /
+removeEventListener (counting signal aborts as removals) and logged net
+live `gf:tick` listeners after every navigation — 13 adds / 12 aborts
+across 10 route changes, net pinned at exactly 1 (the current page's own
+signal-scoped listener) at every step; the boot ticker registers once and
+never re-registers. Also clean earlier in the session: an 810-tick
+synthetic burst (52 real + 2 bogus symbols, ×3 rounds at five stops), all
+52 board rows flashing, tape and contract hero and dashboard all live.
+Share bundle regenerated (43 modules), boots clean, guard active in it.
+QA accounts deleted after.
+
 ## 2026-07-23 · A3 — Watchlist/alert limits: server-enforced, never silent
 
 Finding first: the prompt's "likely none" was out of date — the server side
