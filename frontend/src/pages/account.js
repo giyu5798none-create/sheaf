@@ -8,7 +8,7 @@
 // no-status = network failure ("Backend unreachable").
 
 import { pageSignal } from "../router.js";
-import { currentUser, authMode, tier, baseTier, org, displayName, updateProfile, changePassword, listSessions, revokeSession, revokeOtherSessions, deleteAccount, logout, downgrade } from "../auth.js";
+import { currentUser, authMode, tier, baseTier, org, displayName, updateProfile, changePassword, listSessions, revokeSession, revokeOtherSessions, deleteAccount, logout, downgrade, trialActive, trialUsed, trialDaysLeft, trialEndsAt } from "../auth.js";
 
 const PLAN_LABEL = { free: "Free", desk: "Desk", enterprise: "Enterprise" };
 
@@ -36,6 +36,11 @@ function deviceLabel(ua) {
   return os ? `${browser} · ${os}` : browser;
 }
 
+function fmtTrialEnd() {
+  const t = trialEndsAt();
+  return t ? new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric" }) : "";
+}
+
 export function render(el) {
   const sig = pageSignal();
   const u = currentUser();
@@ -49,7 +54,7 @@ export function render(el) {
   el.innerHTML = `
     <header class="term-head">
       <div><h1>Account</h1>
-        <span class="microlabel">${esc(u.email)} · ${u.tier.toUpperCase()}${demo ? " · OFFLINE DEMO" : ""}</span></div>
+        <span class="microlabel">${esc(u.email)} · ${et.toUpperCase()}${demo ? " · OFFLINE DEMO" : ""}</span></div>
     </header>
     ${demo ? `<p class="acct-demo-note microlabel" role="status">OFFLINE DEMO — account editing needs the live backend</p>` : ""}
     <div class="acct-page">
@@ -109,15 +114,18 @@ export function render(el) {
       <section class="acct-sec" aria-labelledby="ac-h-plan">
         <h2 id="ac-h-plan">Plan</h2>
         <div class="plan-row">
-          <span class="acct-tier ${bt}">${bt.toUpperCase()}</span>
-          <span class="sec-sub plan-copy">${bt === "pro"
-            ? "Pro active · trial"
-            : "Free terminal — markets, news, and field weather. Pro adds your own desk on a split-second tape."}</span>
+          <span class="acct-tier ${et}">${trialActive() ? "PRO · TRIAL" : et.toUpperCase()}</span>
+          <span class="sec-sub plan-copy">${trialActive()
+            ? `Pro trial — ${trialDaysLeft()}d left · ends ${esc(fmtTrialEnd())}`
+            : et === "pro" && bt === "pro"
+              ? "Pro active"
+              : "Free terminal — markets, news, and field weather. Pro adds your own desk on a split-second tape."}</span>
         </div>
         ${et === "pro" && bt === "free" ? `<p class="plan-org-note">Pro included with ${esc(o?.name ?? "your organization")} (Desk)</p>` : ""}
+        ${trialUsed() ? `<p class="plan-org-note">The one free 14-day trial has been used${trialEndsAt() ? ` (ran until ${esc(fmtTrialEnd())})` : ""} — billing isn't wired up yet, so Pro returns when checkout lands.</p>` : ""}
         <div class="plan-actions">
           ${et === "free" ? `<a class="ms-btn ms-btn-accent" href="#/upgrade">Upgrade to Pro</a>` : ""}
-          ${bt === "pro" ? `<button type="button" class="ms-btn" id="ac-cancel-trial">Cancel Pro trial</button>` : ""}
+          ${et === "pro" && bt === "pro" ? `<button type="button" class="ms-btn" id="ac-cancel-trial">${trialActive() ? "Cancel Pro trial" : "Cancel Pro"}</button>` : ""}
           <a class="ms-btn" href="#/upgrade">View pricing</a>
         </div>
       </section>

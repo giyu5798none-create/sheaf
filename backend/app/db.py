@@ -44,6 +44,10 @@ def _migrate(conn):
     u = cols("users")
     if "display_name" not in u:
         conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+    if "trial_started_at" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN trial_started_at TEXT")
+    if "trial_ends_at" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN trial_ends_at TEXT")
     s = cols("sessions")
     if "user_agent" not in s:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_agent TEXT")

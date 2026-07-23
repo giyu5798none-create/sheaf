@@ -85,7 +85,9 @@ CREATE TABLE IF NOT EXISTS users (
   salt       BLOB NOT NULL,               -- secrets.token_bytes(16), per-user
   tier       TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free','pro')),
   created_at TEXT NOT NULL,
-  display_name TEXT                       -- optional, ≤60 chars, NULL = show email
+  display_name TEXT,                      -- optional, ≤60 chars, NULL = show email
+  trial_started_at TEXT,                  -- ISO UTC; non-NULL = the one free trial is spent
+  trial_ends_at    TEXT                   -- ISO UTC; past + tier='pro' ⇒ effective tier free
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

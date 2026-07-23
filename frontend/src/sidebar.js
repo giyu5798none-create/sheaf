@@ -7,7 +7,7 @@
 // active link. Named single-line imports/exports — the share bundler requires it.
 
 import { PAGES } from "./nav.js";
-import { isLoggedIn, currentUser, authMode, tier, baseTier, org, logout, downgrade } from "./auth.js";
+import { isLoggedIn, currentUser, authMode, tier, baseTier, org, logout, downgrade, trialActive, trialDaysLeft } from "./auth.js";
 import { openAuthModal } from "./authmodal.js";
 import { esc } from "./format.js";
 import { proBadge, openUpgradeDialog } from "./paywall.js";
@@ -52,19 +52,24 @@ export function initSidebar() {
     const initials = esc((u.name || u.email).slice(0, 2).toUpperCase());
     const eff = tier(), base = baseTier();
     const deskPro = eff === "pro" && base === "free"; // Pro via a Desk org, not an individual trial
+    const onTrial = trialActive();
+    // Chip follows the EFFECTIVE tier (an expired trial reads FREE even though
+    // users.tier still says pro); an active trial wears its countdown.
+    const chip = deskPro ? "PRO · DESK" : onTrial ? `PRO · trial · ${trialDaysLeft()}d left` : eff.toUpperCase();
+    const chipClass = eff === "pro" ? "pro" : "free";
     foot.innerHTML = `
       <button type="button" class="gf-sb-acct" id="gf-acct-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
         <span class="gf-sb-avatar" aria-hidden="true">${initials}</span>
         <span class="gf-sb-label gf-sb-acct-meta">
           <span class="gf-sb-acct-name">${esc(u.name || u.email.split("@")[0])}</span>
-          <span class="gf-sb-acct-tier ${deskPro ? "pro" : base}">${deskPro ? "PRO · DESK" : base.toUpperCase()}</span>
+          <span class="gf-sb-acct-tier ${chipClass}">${chip}</span>
         </span>
       </button>
       <div class="menu-pop gf-acct-pop" id="gf-acct-pop" role="menu" hidden>
         <div class="acct-head">
           ${u.name ? `<span class="acct-name">${esc(u.name)}</span>` : ""}
           <span class="acct-email">${esc(u.email)}</span>
-          <span class="acct-tier ${deskPro ? "pro" : base}">${deskPro ? "PRO · DESK" : base.toUpperCase()}</span>
+          <span class="acct-tier ${chipClass}">${chip}</span>
           ${authMode() === "demo" ? `<span class="microlabel">OFFLINE DEMO — sign-in simulated</span>` : ""}
         </div>
         <a href="#/account" role="menuitem">Manage account</a>
@@ -73,8 +78,11 @@ export function initSidebar() {
           ? `<button type="button" role="menuitem" data-acct="upgrade">Upgrade to Pro${proBadge()}</button>`
           : deskPro
             ? `<div class="acct-proline">Pro · included with ${esc(org()?.name ?? "your organization")}</div>`
-            : `<div class="acct-proline">Pro active · trial</div>
-               <button type="button" role="menuitem" data-acct="cancel">Cancel Pro trial</button>`}
+            : onTrial
+              ? `<div class="acct-proline">Pro trial — ${trialDaysLeft()}d left</div>
+                 <button type="button" role="menuitem" data-acct="cancel">Cancel Pro trial</button>`
+              : `<div class="acct-proline">Pro active</div>
+                 <button type="button" role="menuitem" data-acct="cancel">Cancel Pro</button>`}
         <button type="button" role="menuitem" data-acct="logout">Log out</button>
       </div>`;
     dropdown(foot.querySelector("#gf-acct-btn"), foot.querySelector("#gf-acct-pop"));

@@ -8,7 +8,7 @@
 // exists yet — both facts are in the copy. An optional feature context (from the
 // route param or ?feature= in the hash) headlines the relevant feature.
 
-import { upgrade, currentUser, authMode, org, tier, baseTier } from "../auth.js";
+import { upgrade, currentUser, authMode, org, tier, baseTier, trialActive, trialUsed, trialDaysLeft, trialEndsAt } from "../auth.js";
 import { pageSignal } from "../router.js";
 import { esc } from "../format.js";
 import { PRO_FEATURES, featureFromHash, proBadge } from "../paywall.js";
@@ -43,6 +43,10 @@ export function render(el, params = {}) {
   const user = currentUser();
   const o = org();
   const managed = !!o && tier() === "pro" && baseTier() === "free"; // Pro from a Desk org, not an individual trial
+  const onTrial = trialActive();
+  const used = trialUsed();                                          // expired or canceled — the one trial is spent
+  const legacyPro = !managed && tier() === "pro" && !onTrial;        // pre-trial-era Pro, no expiry on record
+  const endsDate = trialEndsAt() ? new Date(trialEndsAt()).toLocaleDateString(undefined, { month: "long", day: "numeric" }) : null;
 
   const headline = focus ? `${focus.title} is a Pro feature.` : "Everything on your desk, unlocked.";
   const lede = focus
@@ -64,25 +68,55 @@ export function render(el, params = {}) {
              <p>Your Pro access is included with <b>${esc(o.name)}</b> (Desk). Manage it in the Organization console.</p>
              <a class="btn-gold" href="#/org">Organization console</a>
            </div>`
+        : onTrial
+        ? `<div class="pw-pay">
+             <p class="pw-pay-price">Pro trial active — <b>${trialDaysLeft()} day${trialDaysLeft() === 1 ? "" : "s"} left</b></p>
+             <p class="upgrade-fine">Your trial ends ${esc(endsDate)}, then the account returns to Free.
+             Billing isn't wired up yet — when it lands, Pro is $29/mo. Cancel anytime from
+             <a href="#/account">your account</a>.</p>
+           </div>`
+        : legacyPro
+        ? `<div class="pw-pay">
+             <p class="pw-pay-price">Pro is <b>active</b> on this account.</p>
+             <p class="upgrade-fine">Manage your plan from <a href="#/account">your account</a>.</p>
+           </div>`
+        : used
+        ? `<div class="pw-pay">
+             <p class="pw-pay-price">Pro — <b>$29/mo</b></p>
+             <button type="button" class="btn-gold" id="start-trial" disabled>Free trial already used</button>
+             <p class="upgrade-fine">This account's one free 14-day trial has been used${endsDate ? ` (it ran until ${esc(endsDate)})` : ""}.
+             Billing isn't wired up yet, so Pro can't be purchased today — paid checkout is on the roadmap.
+             Nothing is charged in the meantime.</p>
+           </div>`
         : `<div class="pw-pay">
-             <p class="pw-pay-price">Pro — <b>$29/mo</b> · start a free trial, no card</p>
+             <p class="pw-pay-price">Pro — <b>$29/mo</b> · 14-day free trial, no card</p>
              <button type="button" class="btn-gold" id="start-trial">Start free Pro trial</button>
-             <p class="upgrade-fine">Demo product: billing isn't wired up yet, so the trial flips your account to
-             Pro immediately${user ? ` · signed in as ${esc(user.email)}` : ""}${authMode() === "demo" ? " · OFFLINE DEMO" : ""}.
+             <p class="af-err" id="trial-err" role="alert"></p>
+             <p class="upgrade-fine">Demo product: billing isn't wired up yet, so the trial starts instantly and runs
+             14 days — one per account${user ? ` · signed in as ${esc(user.email)}` : ""}${authMode() === "demo" ? " · OFFLINE DEMO" : ""}.
              No card, no charge.</p>
            </div>`}
     </section>`;
 
-  el.querySelector("#start-trial")?.addEventListener("click", async (ev) => {
+  // TODO(STRIPE — prompt F4): swap this handler for a redirect to the Stripe
+  // Checkout Session; see the block on backend /api/auth/upgrade.
+  el.querySelector("#start-trial:not([disabled])")?.addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
     btn.textContent = "Unlocking…";
     try {
       await upgrade();          // gf:auth fires → navigate() → myspace renders
       location.hash = "#/myspace";
-    } catch {
-      btn.disabled = false;
+    } catch (e) {
       btn.textContent = "Start free Pro trial";
+      if (e.status === 409) {   // trial spent (or already pro) — server is the referee
+        btn.disabled = true;
+        btn.textContent = "Free trial already used";
+        const errEl = el.querySelector("#trial-err");
+        if (errEl) errEl.textContent = e.message || "This account's free trial has already been used.";
+      } else {
+        btn.disabled = false;
+      }
     }
   }, { signal: pageSignal() });
 }

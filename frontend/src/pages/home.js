@@ -189,7 +189,7 @@ export function render(el) {
         <p class="es-copy"><span class="es-tier">Enterprise</span> — SSO · licensed real-time exchange data · SLA · seat volume</p>
         <button type="button" class="price-cta es-cta" data-contact>Contact us</button>
       </div>
-      <p class="price-fine" id="price-fine">Pricing preview — billing isn't wired up. Pro is a free trial flip; Desk and Enterprise are contact-only for now.</p>
+      <p class="price-fine" id="price-fine">Pricing preview — billing isn't wired up. Pro starts as a 14-day free trial (one per account, no card); Desk and Enterprise are contact-only for now.</p>
     </section>
 
     <section class="join-band" data-reveal>

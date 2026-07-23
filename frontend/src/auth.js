@@ -14,7 +14,7 @@ const API = window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const KEY = "grainflow-session";
 const TIMEOUT_MS = 2500;
 
-let state = { token: null, email: null, name: null, tier: "free", org: null, demo: false };
+let state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
 
 function persist() {
   try {
@@ -53,7 +53,29 @@ async function call(path, { method = "POST", body, token } = {}) {
 export function isLoggedIn() { return !!state.token; }
 export function org() { return state.org; }
 export function baseTier() { return state.tier; }
-export function tier() { return state.org && (state.org.plan === "desk" || state.org.plan === "enterprise") ? "pro" : state.tier; }
+
+// ---- trial state (A2) ----
+// state.trial = trialEndsAt ISO string from the backend (null = no trial on
+// record). Expiry is mirrored client-side so a stale session degrades to free
+// on load without waiting for /me — the server re-derives it independently.
+function trialLapsed() { return !!state.trial && new Date(state.trial).getTime() <= Date.now(); }
+export function trialEndsAt() { return state.trial; }
+// Whole days left on an active trial — null when none, ceil'd so the last 24h reads "1d".
+export function trialDaysLeft() {
+  if (!state.trial) return null;
+  const ms = new Date(state.trial).getTime() - Date.now();
+  return ms > 0 ? Math.ceil(ms / 86400000) : 0;
+}
+export function trialActive() { return state.tier === "pro" && !!state.trial && !trialLapsed(); }
+// The one free trial is spent (expired, or canceled early) — drives the honest
+// "trial used" UI states. False during an active trial and for pre-trial-era Pro.
+export function trialUsed() { return !!state.trial && !trialActive(); }
+
+export function tier() {
+  if (state.org && (state.org.plan === "desk" || state.org.plan === "enterprise")) return "pro";
+  if (state.tier === "pro" && trialLapsed()) return "free"; // expired trial ⇒ effective free
+  return state.tier;
+}
 export function currentUser() { return state.token ? { email: state.email, name: state.name, tier: state.tier } : null; }
 export function displayName() { return state.name; }
 export function authMode() { return state.token ? (state.demo ? "demo" : "live") : "none"; }
@@ -90,7 +112,7 @@ async function credentialCall(path, email, password) {
   if (offline()) return demoSession(email);
   try {
     const data = await call(path, { body: { email, password } });
-    state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, demo: false };
+    state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, trial: data.user.trialEndsAt ?? null, demo: false };
     persist();
     announce();
     return { demo: false };
@@ -105,7 +127,7 @@ export function signup(email, password) { return credentialCall("/api/auth/signu
 
 export async function logout() {
   const t = state.token;
-  state = { token: null, email: null, name: null, tier: "free", org: null, demo: false };
+  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
   persist();
   announce();
   if (t && t !== "demo" && !offline()) {
@@ -113,26 +135,35 @@ export async function logout() {
   }
 }
 
+// TODO(STRIPE — prompt F4): this call is what checkout replaces. The button
+// will redirect to a Stripe Checkout Session instead; the webhook flips the
+// tier server-side and /me delivers it. See the block on backend upgrade().
 export async function upgrade() {
   if (state.demo || offline()) {
+    // Labeled sandbox: mirrors the 14-day window but stays repeatable (a demo
+    // dead-end with no billing would be pointless), so no one-per-account rule.
     state.tier = "pro";
+    state.trial = new Date(Date.now() + 14 * 86400000).toISOString();
     persist();
     announce();
-    return { tier: "pro", demo: true };
+    return { tier: "pro", trialEndsAt: state.trial, demo: true };
   }
-  const data = await call("/api/auth/upgrade", { token: state.token });
+  const data = await call("/api/auth/upgrade", { token: state.token }); // 409 = trial spent / already pro
   state.tier = data.tier;
+  state.trial = data.trialEndsAt ?? null;
   persist();
   announce();
   return data;
 }
 
-// Cancel an individual Pro trial → back to 'free' (mirror of upgrade()). Demo/
-// offline flips locally; a live session hits the backend. Desk-org members keep
-// effective Pro via the org (tier() stays 'pro'), so this only clears a trial.
+// Cancel Pro → back to 'free' (mirror of upgrade()). Live sessions keep
+// state.trial — canceling does NOT refund the one-per-account trial (server
+// keeps its columns too); the demo sandbox clears it to stay repeatable.
+// Desk-org members keep effective Pro via the org.
 export async function downgrade() {
   if (state.demo || offline()) {
     state.tier = "free";
+    state.trial = null;
     persist();
     announce();
     return { tier: "free", demo: true };
@@ -150,7 +181,7 @@ export async function downgrade() {
 export async function refreshOrg() {
   if (authMode() !== "live") return;
   const me = await call("/api/auth/me", { method: "GET", token: state.token });
-  state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, demo: false };
+  state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, demo: false };
   persist();
   announce();
 }
@@ -188,7 +219,7 @@ export async function revokeSession(sid) {
   requireLive();
   const r = await call(`/api/auth/sessions/${sid}`, { method: "DELETE", token: state.token });
   if (r.current) { // revoking your own session = logout
-    state = { token: null, email: null, name: null, tier: "free", org: null, demo: false };
+    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
     persist();
     announce();
   }
@@ -203,7 +234,7 @@ export function revokeOtherSessions() {
 export async function deleteAccount(password) {
   requireLive();
   await call("/api/auth/account", { method: "DELETE", token: state.token, body: { password } });
-  state = { token: null, email: null, name: null, tier: "free", org: null, demo: false };
+  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
   persist();
   announce(); // guard then routes to #/home
 }
@@ -213,7 +244,7 @@ export async function deleteAccount(password) {
 export function bootAuth() {
   try {
     const stored = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (stored && stored.token) state = { tier: "free", name: null, org: null, demo: false, ...stored };
+    if (stored && stored.token) state = { tier: "free", name: null, org: null, trial: null, demo: false, ...stored };
   } catch { /* corrupted blob — stay logged out */ }
 
   if (!state.token || offline()) return;
@@ -222,13 +253,13 @@ export function bootAuth() {
   // backend) logs out cleanly. Network errors keep the session (offline grace).
   call("/api/auth/me", { method: "GET", token: state.token })
     .then((me) => {
-      state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, demo: false };
+      state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, demo: false };
       persist();
       announce();
     })
     .catch((e) => {
       if (e.status === 401) {
-        state = { token: null, email: null, name: null, tier: "free", org: null, demo: false };
+        state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
         persist();
         announce();
       }

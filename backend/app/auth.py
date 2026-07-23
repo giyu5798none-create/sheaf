@@ -12,7 +12,8 @@ would reopen the same enumeration hole). Error contract for
 the account-management endpoints: 401 = dead/missing session, 403 = wrong
 password re-entry (deliberately distinct from session death so the frontend
 can tell them apart), 422 = validation, 404 = unknown session id,
-429 = per-IP rate limit on the two credential endpoints (10/min).
+429 = per-IP rate limit on the two credential endpoints (10/min),
+409 on /upgrade = trial already used (one per account) or already pro.
 """
 import hashlib
 import hmac
@@ -36,6 +37,7 @@ log = logging.getLogger("grainflow.auth")
 
 _PBKDF2_ITERS = 100_000
 _SESSION_DAYS = 30
+_TRIAL_DAYS = 14
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -134,7 +136,8 @@ def _user_for_token(conn, token):
     # for users without an org.
     row = conn.execute(
         "SELECT s.token, s.expires_at, s.last_seen, u.id, u.email, u.tier, u.created_at, "
-        "u.display_name, om.org_id, om.role AS org_role, o.name AS org_name, "
+        "u.display_name, u.trial_started_at, u.trial_ends_at, "
+        "om.org_id, om.role AS org_role, o.name AS org_name, "
         "o.plan AS org_plan, o.seat_limit AS org_seat_limit "
         "FROM sessions s JOIN users u ON u.id = s.user_id "
         "LEFT JOIN org_members om ON om.user_id = u.id "
@@ -158,11 +161,16 @@ def _user_for_token(conn, token):
 
 def _effective_tier(row):
     """Org plan overrides the individual tier: desk/enterprise ⇒ 'pro', else the
-    user's own users.tier. Computed, never stored (users.tier CHECK stays
-    'free'|'pro'). Accepts any row/dict carrying org_plan + tier — importable by
-    orgs.py and alerts.py."""
+    user's own users.tier — DOWNGRADED to 'free' once an individual trial has
+    expired (tier stays 'pro' in the row; expiry is resolved here, never stored,
+    so there's no cron to forget). Org-derived pro is checked first and is
+    untouched by trial expiry. Accepts any row/dict carrying org_plan + tier +
+    trial_ends_at — importable by orgs.py and alerts.py."""
     if row["org_plan"] in ("desk", "enterprise"):
         return "pro"
+    if (row["tier"] == "pro" and row["trial_ends_at"]
+            and row["trial_ends_at"] < _now().isoformat(timespec="seconds")):
+        return "free"
     return row["tier"]
 
 
@@ -216,7 +224,7 @@ def signup(creds: Credentials, request: Request, user_agent: str = Header(defaul
         token = _new_session(conn, cur.lastrowid, user_agent)
     # A brand-new account is never in an org: org null, effectiveTier free.
     return {"token": token, "user": {"email": email, "tier": "free", "displayName": None,
-                                     "effectiveTier": "free", "org": None}}
+                                     "effectiveTier": "free", "org": None, "trialEndsAt": None}}
 
 
 @router.post("/login")
@@ -225,7 +233,8 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
     email = creds.email.strip().lower()
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT id, pw_hash, salt, tier, display_name FROM users WHERE email = ?", (email,)
+            "SELECT id, pw_hash, salt, tier, display_name, trial_ends_at FROM users WHERE email = ?",
+            (email,)
         ).fetchone()
         # Same 401 for unknown email and bad password — no account enumeration.
         if not row or not _check_password(row, creds.password):
@@ -244,6 +253,7 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
         ).fetchone()
         state = {
             "tier": tier,
+            "trial_ends_at": row["trial_ends_at"],
             "org_id": m["org_id"] if m else None,
             "org_role": m["org_role"] if m else None,
             "org_name": m["org_name"] if m else None,
@@ -251,7 +261,8 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
             "org_seat_limit": m["org_seat_limit"] if m else None,
         }
     return {"token": token, "user": {"email": email, "tier": tier, "displayName": display_name,
-                                     "effectiveTier": _effective_tier(state), "org": _org_out(state)}}
+                                     "effectiveTier": _effective_tier(state), "org": _org_out(state),
+                                     "trialEndsAt": row["trial_ends_at"]}}
 
 
 @router.get("/me")
@@ -261,7 +272,8 @@ def me(authorization: str = Header(default=None)):
         row = _user_for_token(conn, token)
         return {"email": row["email"], "tier": row["tier"],
                 "effectiveTier": _effective_tier(row), "createdAt": row["created_at"],
-                "displayName": row["display_name"], "org": _org_out(row)}
+                "displayName": row["display_name"], "org": _org_out(row),
+                "trialEndsAt": row["trial_ends_at"]}
 
 
 @router.post("/logout")
@@ -273,27 +285,49 @@ def logout(authorization: str = Header(default=None)):
     return {"ok": True}
 
 
+# TODO(STRIPE — prompt F4): this endpoint is the seam where checkout replaces
+# the no-card trial. Intended flow: POST /api/billing/checkout creates a Stripe
+# Checkout Session (mode=subscription, 14-day trial_period_days) and returns its
+# URL; the frontend redirects there instead of calling /upgrade. A webhook
+# (checkout.session.completed / customer.subscription.updated|deleted) becomes
+# the ONLY writer of users.tier, and _effective_tier() then reads subscription
+# state instead of trial_ends_at. Until then: one no-card 14-day trial per
+# account, enforced server-side below.
 @router.post("/upgrade")
 def upgrade(authorization: str = Header(default=None)):
-    """Instant free trial — flips the account to 'pro'. No payments exist yet."""
+    """Start the free Pro trial: tier='pro' for _TRIAL_DAYS, one per account —
+    trial_started_at non-NULL means it's spent, forever (409). A pre-trial-era
+    'pro' account (no trial on record) also 409s: starting a "trial" would bolt
+    an expiry onto access that never had one."""
     token = _bearer(authorization)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
-        conn.execute("UPDATE users SET tier = 'pro' WHERE id = ?", (row["id"],))
+        if row["trial_started_at"] is not None:
+            raise HTTPException(409, "trial already used")
+        if row["tier"] == "pro":
+            raise HTTPException(409, "already pro")
+        now = _now()
+        ends = (now + timedelta(days=_TRIAL_DAYS)).isoformat(timespec="seconds")
+        conn.execute(
+            "UPDATE users SET tier = 'pro', trial_started_at = ?, trial_ends_at = ? WHERE id = ?",
+            (now.isoformat(timespec="seconds"), ends, row["id"]),
+        )
         email = row["email"]
-    return {"email": email, "tier": "pro"}
+    return {"email": email, "tier": "pro", "trialEndsAt": ends}
 
 
 @router.post("/downgrade")
 def downgrade(authorization: str = Header(default=None)):
-    """Cancel the free Pro trial — flips the account back to 'free'. (Desk-org
-    members keep effective Pro via the org; this only clears an individual trial.)"""
+    """Cancel Pro — flips the account back to 'free'. The trial columns are
+    deliberately KEPT: canceling does not refund the one-per-account trial.
+    (Desk-org members keep effective Pro via the org.)"""
     token = _bearer(authorization)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
         conn.execute("UPDATE users SET tier = 'free' WHERE id = ?", (row["id"],))
         email = row["email"]
-    return {"email": email, "tier": "free"}
+        ends = row["trial_ends_at"]
+    return {"email": email, "tier": "free", "trialEndsAt": ends}
 
 
 @router.patch("/profile")

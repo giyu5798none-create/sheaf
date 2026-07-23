@@ -7,17 +7,18 @@
 //   proBadge()               — the canonical "PRO" chip markup.
 //   proLockCard(key)         — an inline lock CARD (icon + line + blurb + a link
 //                              to the full #/upgrade page for that feature).
-//   openUpgradeDialog(key)   — a focus-trapped modal that flips the account to
-//                              Pro in place (honest display-only trial — no real
-//                              billing), reusing the house modal pattern from
-//                              authmodal.js / gate.js.
+//   openUpgradeDialog(key)   — a focus-trapped modal that starts the 14-day
+//                              Pro trial in place (server-enforced, one per
+//                              account — see backend upgrade()), reusing the
+//                              house modal pattern from authmodal.js / gate.js.
 //
-// Honest by construction: the trial is the existing upgrade() flip (demo/offline
-// safe), pricing copy names the $29/mo plan AND says billing isn't wired up, and
-// nothing here fabricates a payment. Pure DOM — the file:// bundle still works.
+// Honest by construction: the trial is auth.upgrade() (14 days, one per account,
+// 409 once spent — the dialog shows a disabled "trial used" state), pricing copy
+// names the $29/mo plan AND says billing isn't wired up, and nothing here
+// fabricates a payment. Pure DOM — the file:// bundle still works.
 // Named single-line imports/exports only — the share bundler requires it.
 
-import { isLoggedIn, tier, upgrade } from "./auth.js";
+import { isLoggedIn, tier, upgrade, trialUsed } from "./auth.js";
 import { openAuthModal } from "./authmodal.js";
 import { esc } from "./format.js";
 
@@ -118,7 +119,7 @@ const LOCK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const feat = (key) => PRO_FEATURES[key] || GENERIC;
 const iconFor = (key) => FEATURE_ICON[key] || LOCK_ICON;
 
-const PRICE_LINE = "Pro — $29/mo · start a free trial, no card";
+const PRICE_LINE = "Pro — $29/mo · 14-day free trial, no card";
 
 // Read ?feature=<key> off the current hash (e.g. #/upgrade?feature=charts).
 // Only returns a KNOWN feature key; unknown / absent → null so callers fall
@@ -185,7 +186,7 @@ export function mountTeaser(el, featureKey) {
         <button type="button" class="btn-gold pw-teaser-cta">Unlock with Pro</button>
         <a class="pw-teaser-link" href="#/upgrade?feature=${encodeURIComponent(featureKey || "")}">See what's included</a>
       </div>
-      <p class="pw-teaser-fine">Free trial flips you to Pro instantly — no card, no charge.</p>
+      <p class="pw-teaser-fine">14-day free trial — no card, no charge.</p>
     </div>`;
   wrap.appendChild(lock);
   el.appendChild(wrap);
@@ -198,9 +199,9 @@ let openCtrl = null;
 
 // Focus-trapped, Esc-closable, reduced-motion-safe upgrade modal. Token-based:
 // a logged-out visitor is routed to sign-in first (mirrors existing gate
-// behavior); an already-Pro visitor is a no-op. The primary button runs the
-// existing upgrade() trial flip (honest, display-only — NOT real billing), then
-// closes; gf:auth → navigate() refreshes the current view in place.
+// behavior); an already-Pro visitor is a no-op. The primary button starts the
+// 14-day trial via upgrade() (one per account — spent trials render a disabled
+// explanation instead), then closes; gf:auth → navigate() refreshes the view.
 export function openUpgradeDialog(featureKey) {
   if (openCtrl) return;                 // already open
   if (!isLoggedIn()) { openAuthModal({ mode: "signin" }); return; } // sign in first
@@ -228,11 +229,15 @@ export function openUpgradeDialog(featureKey) {
         ${f.benefits.map((b) => `<li>${CHECK}<span>${esc(b)}</span></li>`).join("")}
       </ul>
       <p class="pw-price">${esc(PRICE_LINE)}</p>
-      <p class="pw-fine">Billing isn't wired up yet — the trial flips your account to Pro instantly. No card, no charge.</p>
+      ${trialUsed()
+        ? `<p class="pw-fine">This account's one free 14-day trial has been used. Billing isn't wired up yet,
+           so Pro can't be purchased today — paid checkout is on the roadmap. Nothing is charged in the meantime.</p>`
+        : `<p class="pw-fine">Billing isn't wired up yet — the trial starts instantly and runs 14 days, one per
+           account. No card, no charge.</p>`}
       <p class="pw-err" role="alert" hidden></p>
       <div class="pw-actions">
-        <button type="button" class="btn-gold pw-primary">Start free Pro trial</button>
-        <button type="button" class="pw-ghost" data-dismiss>Maybe later</button>
+        <button type="button" class="btn-gold pw-primary"${trialUsed() ? " disabled" : ""}>${trialUsed() ? "Free trial already used" : "Start free Pro trial"}</button>
+        <button type="button" class="pw-ghost" data-dismiss>${trialUsed() ? "Close" : "Maybe later"}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -255,6 +260,8 @@ export function openUpgradeDialog(featureKey) {
     else document.getElementById("view")?.focus({ preventScroll: true });
   }
 
+  // TODO(STRIPE — prompt F4): this trial-start call is what a redirect to
+  // Stripe Checkout replaces; see the block on backend /api/auth/upgrade.
   primary.addEventListener("click", async () => {
     primary.disabled = true;
     primary.textContent = "Unlocking…";
@@ -262,10 +269,15 @@ export function openUpgradeDialog(featureKey) {
     try {
       await upgrade();                  // gf:auth → main.js navigate() refreshes the view
       teardown();
-    } catch {
-      primary.disabled = false;
-      primary.textContent = "Start free Pro trial";
-      errEl.textContent = "Couldn't start the trial — please try again.";
+    } catch (e) {
+      if (e.status === 409) {           // trial spent (server is the referee, e.g. stale client state)
+        primary.textContent = "Free trial already used";
+        errEl.textContent = e.message || "This account's free trial has already been used.";
+      } else {
+        primary.disabled = false;
+        primary.textContent = "Start free Pro trial";
+        errEl.textContent = "Couldn't start the trial — please try again.";
+      }
       errEl.hidden = false;
     }
   }, { signal });
