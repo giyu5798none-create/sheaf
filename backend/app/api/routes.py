@@ -5,6 +5,7 @@ SQLite — ingestion happens in the scheduler / refresh endpoint.
 Tiers: quotes/bars/news/regions/meta/health are the free surface; COT, S&D and
 curve are Pro, enforced HERE via require_pro (the frontend gate is UX, not
 authorization)."""
+import hmac
 import json
 from datetime import datetime, timezone
 
@@ -47,16 +48,43 @@ def health():
     return {"ok": True, "db_path": config.DB_PATH, "mode": config.FEED_MODE, "sources": sources}
 
 
+REFRESH_COOLDOWN_S = 60
+
+
 @router.post("/refresh/{source}")
 def refresh(source: str, request: Request):
-    """Manually trigger ingestion for one source (yahoo|weather|power|nass|news)
-    or 'all'. The reviewer-demo lever: fetch on demand and watch the board repaint.
-    Localhost-only: anything non-loopback could hammer the upstream feeds from
-    this machine's IP, so it 403s (it's a dev lever, not an API)."""
-    host = request.client.host if request.client else ""
-    if host not in ("127.0.0.1", "::1"):
-        raise HTTPException(403, "refresh is a local dev lever — localhost only")
-    from ..scheduler import refresh as run_refresh
+    """Manually trigger ingestion for one source (yahoo|weather|power|nass|
+    news|cot|psd|curve) or 'all' — the demo/admin lever: fetch on demand and
+    watch the board repaint.
+
+    Gate (C2): with ADMIN_TOKEN configured, callers must present it in the
+    X-Admin-Token header — the loopback check alone is spoofable behind any
+    reverse proxy (every proxied request arrives from loopback). Without
+    ADMIN_TOKEN the old loopback-only dev behavior stands (main.py logs a
+    dev-open warning at startup). A per-source cooldown applies regardless of
+    auth: hammering the upstreams (Yahoo/USDA/NASA/GDELT) from this server's
+    IP is a rate-ban, whoever pushes the button."""
+    if config.ADMIN_TOKEN:
+        supplied = request.headers.get("X-Admin-Token") or ""
+        if not hmac.compare_digest(supplied.encode(), config.ADMIN_TOKEN.encode()):
+            raise HTTPException(403, "bad or missing X-Admin-Token")
+    else:
+        host = request.client.host if request.client else ""
+        if host not in ("127.0.0.1", "::1"):
+            raise HTTPException(403, "refresh is a local dev lever — localhost only")
+    from ..scheduler import SOURCES, last_ingest_age, refresh as run_refresh
+    # Cooldown AFTER auth (unauthenticated callers learn nothing about ingest
+    # cadence) but regardless of it. 'all' refuses when ANY member source is
+    # hot: a partial run that silently skipped sources would read as a full
+    # refresh — refusing with the hot source named is the honest shape.
+    names = list(SOURCES) if source == "all" else [source]
+    for name in names:
+        age = last_ingest_age(name)
+        if age is not None and age < REFRESH_COOLDOWN_S:
+            raise HTTPException(
+                429,
+                f"{name} was refreshed {int(age)}s ago — {REFRESH_COOLDOWN_S}s "
+                f"per-source cooldown (retry in {REFRESH_COOLDOWN_S - int(age)}s)")
     results = run_refresh(source)
     return {"triggered": source, "results": results}
 

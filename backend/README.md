@@ -51,9 +51,18 @@ python3 scripts/probe_sources.py             # reachability of every source
 curl localhost:8000/api/health               # per-source freshness + mode
 curl localhost:8000/api/quotes               # ZC last ≈ real cents
 curl "localhost:8000/api/bars/ZC?days=10"
-curl -X POST localhost:8000/api/refresh/all  # manual ingest (watch it repaint)
+curl -X POST localhost:8000/api/refresh/weather   # manual ingest of one source (or /refresh/all)
+# with ADMIN_TOKEN set in .env the header is required (no header / wrong token → 403):
+curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" localhost:8000/api/refresh/weather
 sqlite3 grainflow.db "SELECT source,status,fetched_at FROM ingest_log ORDER BY id DESC LIMIT 10;"
 ```
+
+`/api/refresh/{source}` is dev-open until `ADMIN_TOKEN` is set in `.env`:
+loopback-only, and startup logs a one-line warning. With the token set, the
+`X-Admin-Token` header is required from any host — the loopback check alone
+is spoofable behind a reverse proxy. Either way, repeat triggers of the same
+source inside 60s get a 429 (per-source cooldown, read from `ingest_log`, so
+scheduler runs count too — it protects the upstream feeds, not the server).
 
 ## Layout
 

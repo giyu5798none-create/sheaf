@@ -26,10 +26,16 @@ from .auth import router as auth_router
 from .scheduler import start_scheduler, shutdown_scheduler
 
 
+log = logging.getLogger("grainflow.main")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
     _seed_calendar_if_empty()
+    if not config.ADMIN_TOKEN:
+        log.warning("ADMIN_TOKEN unset — POST /api/refresh/{source} is dev-open "
+                    "(loopback-only); set it in backend/.env before deploying behind a proxy")
     start_scheduler()
     try:
         yield

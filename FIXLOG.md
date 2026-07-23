@@ -3,6 +3,61 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C2 — Refresh endpoint: admin-token gate + per-source cooldown
+
+The gate: `ADMIN_TOKEN` in config.py (same empty-strips-to-None convention as
+NASS/FAS keys) + a commented block in `.env.example`. With the token set,
+`POST /api/refresh/{source}` requires header `X-Admin-Token`, compared via
+`hmac.compare_digest` (both sides encoded) — no header or wrong token → 403,
+from any host including loopback. Without it, the old loopback-only branch
+stands verbatim and main.py's lifespan logs the one-line dev-open warning, so
+the README's zero-config local experience is unchanged.
+
+The cooldown: 60s per source, enforced after auth but regardless of it. State
+is `ingest_log` (as prompted — no new in-memory state): new
+`scheduler.last_ingest_age(name)` maps the refresh-source name through
+`_SOURCE_KEY` and reads the newest row. Design choices worth knowing:
+
+- **Any status and any writer counts.** An errored fetch still hit the
+  upstream (or tripped its rate limiter — see the GDELT 429 ban in this
+  repo's history), and scheduler-written rows count because the upstream
+  doesn't care who asked. Live-proven during verify: `refresh/all` 429'd
+  naming yahoo 6s after the startup bootstrap's quotes fetch.
+- **Auth precedes cooldown**, so unauthenticated callers can't probe the
+  ingest cadence from 429 patterns.
+- **`all` refuses when ANY member source is hot** (429 names the hot source
+  + retry-in seconds) rather than part-running: an "all" that silently
+  skipped sources would read as a full refresh — refusing is the honest
+  shape. Practical corollary: `refresh/all` inside a minute of the 5-min
+  quotes job (market hours) or right after a restart (bootstrap) 429s; the
+  detail message says exactly why and when to retry.
+- Unknown source names carry no cooldown row and fall through to the
+  existing `("error", "unknown or not-yet-available source")` result.
+
+Adjacent fix while in `.env.example`: it never documented `FAS_API_KEY`
+(loaded by config.py since Phase 4, and live in the real .env) — added.
+
+Verified (literal VERIFY block + extras): no-token run → startup warning
+logged, loopback `refresh/weather` 200 ("8/8 regions, 304 day-rows"),
+immediate repeat 429 ("weather was refreshed 0s ago — 60s per-source
+cooldown (retry in 60s)"); token run → warning absent, no header 403, wrong
+token 403, correct 200 on cold `cot` ("8/8 markets, 1155 weekly rows"),
+immediate correct repeat 429, `all` 429 naming hot yahoo; ingest_log shows
+exactly the two authorized fetches (open-meteo, cot) and nothing from the
+403/429 calls. Backend restored to dev-open (warning present) after the run.
+Frontend untouched — the lever has no UI caller — so no bundle regen.
+
+D1 additions this prompt implies: dev-open loopback allow + non-loopback
+403; token-mode 403/403/200; cooldown 429; `all`-with-hot-member 429.
+
+The prompt's literal VERIFY block was then re-run as written from the clean
+committed state, both phases from fresh server starts: no-token → warning
+present, /api/health + /api/quotes 200 headerless, loopback refresh 200 then
+429 on repeat; token → zero warning lines, no-header 403, wrong-token 403,
+correct 200, immediate repeat 429; ingest_log carries exactly the authorized
+fetches (403/429 calls write nothing). Identical results to the build-time
+run; backend left dev-open afterwards.
+
 ## 2026-07-23 · C1 — Session tokens hashed at rest, sliding expiry, one tier resolver
 
 Finding first (same pattern as A3's stale "likely none"): the review's

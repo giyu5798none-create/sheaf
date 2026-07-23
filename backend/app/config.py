@@ -17,6 +17,10 @@ _DEFAULT_DB = str((_BACKEND_DIR.parent / "grainflow.db").resolve())
 DB_PATH = os.environ.get("GRAINFLOW_DB", _DEFAULT_DB)
 NASS_API_KEY = os.environ.get("NASS_API_KEY", "").strip() or None
 FAS_API_KEY = os.environ.get("FAS_API_KEY", "").strip() or None
+
+# Shared secret for POST /api/refresh/{source} (sent as header X-Admin-Token).
+# Unset ⇒ the endpoint stays dev-open: loopback-only, with a startup warning.
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip() or None
 PORT = int(os.environ.get("GRAINFLOW_PORT", "8000"))
 CORS_ORIGINS = [
     o.strip() for o in os.environ.get(

@@ -83,6 +83,23 @@ def _recent(source, target, minutes):
     return (datetime.now(timezone.utc) - last).total_seconds() < minutes * 60
 
 
+def last_ingest_age(name):
+    """Seconds since the newest ingest_log row for a refresh-source name
+    (None = never ran). Backs the /api/refresh cooldown (C2). ANY status
+    counts — an errored fetch still hit (or tripped the rate limiter of) the
+    upstream, which is exactly what the cooldown protects — and scheduler-
+    written rows count too: the upstream doesn't care who asked."""
+    key = _SOURCE_KEY.get(name, name)
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT fetched_at FROM ingest_log WHERE source=? ORDER BY id DESC LIMIT 1",
+            (key,),
+        ).fetchone()
+    if not row:
+        return None
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(row["fetched_at"])).total_seconds()
+
+
 def _bars_empty():
     with db.connect() as conn:
         return conn.execute("SELECT COUNT(*) FROM futures_bars").fetchone()[0] == 0
