@@ -2,8 +2,12 @@
 //
 // Modes:
 //   "live"  — session validated against the FastAPI backend
-//   "demo"  — backend unreachable (or file:// bundle): sign-in is SIMULATED
-//             locally and labeled "OFFLINE DEMO" everywhere it surfaces
+//   "demo"  — sign-in SIMULATED locally, labeled "OFFLINE DEMO" everywhere it
+//             surfaces. Reachable ONLY in demo contexts (C5): the file://
+//             share bundle (no backend exists) or an explicit ?demo=1 query
+//             (preview the sandbox over http). On real http(s) origins a
+//             network failure during sign-in surfaces as an error in the
+//             auth modal — it never manufactures a demo session.
 //   "none"  — logged out
 //
 // All state changes dispatch window "gf:auth"; the router guard, topbar
@@ -29,6 +33,14 @@ function announce() {
 
 function offline() {
   return location.protocol === "file:";
+}
+
+// Demo contexts: the file:// share bundle and an explicit ?demo=1 opt-in
+// (lives in location.search, so it survives hash navigation but not a link
+// shared without it). Governs the sign-in fallback only — an existing live
+// session is never demoted by the flag; everything else keys off state.demo.
+function demoContext() {
+  return offline() || new URLSearchParams(location.search).get("demo") === "1";
 }
 
 async function call(path, { method = "POST", body, token } = {}) {
@@ -97,7 +109,7 @@ export function authToken() {
 /* ---------- writes ---------- */
 
 function demoSession(email) {
-  // Honest local fallback: keeps the offline bundle / backend-down path alive.
+  // Honest local sandbox: keeps the offline bundle / ?demo=1 preview alive.
   // Tier survives across demo sessions via the stored blob. The real-data snapshot
   // review build defaults to Pro so the reviewer sees the gated pages (S&D,
   // Positioning, Tools, My Space) without hunting for the trial toggle.
@@ -109,17 +121,16 @@ function demoSession(email) {
 }
 
 async function credentialCall(path, email, password) {
-  if (offline()) return demoSession(email);
-  try {
-    const data = await call(path, { body: { email, password } });
-    state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, trial: data.user.trialEndsAt ?? null, demo: false };
-    persist();
-    announce();
-    return { demo: false };
-  } catch (e) {
-    if (e.status) throw e;      // real 4xx from the backend — surface to the form
-    return demoSession(email);  // network failure — degrade to labeled demo
-  }
+  if (demoContext()) return demoSession(email);
+  // Real origin: every failure propagates. 4xx carries .status for the form's
+  // copy; a network failure / 2.5s timeout has none and the modal reads
+  // "can't reach". Demo-degrading here would convert a failed credential
+  // check into an apparent login — the C5 bug.
+  const data = await call(path, { body: { email, password } });
+  state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, trial: data.user.trialEndsAt ?? null, demo: false };
+  persist();
+  announce();
+  return { demo: false };
 }
 
 export function login(email, password) { return credentialCall("/api/auth/login", email, password); }
@@ -140,8 +151,10 @@ export async function logout() {
 // tier server-side and /me delivers it. See the block on backend upgrade().
 export async function upgrade() {
   if (state.demo || offline()) {
-    // Labeled sandbox: mirrors the 14-day window but stays repeatable (a demo
-    // dead-end with no billing would be pointless), so no one-per-account rule.
+    // Labeled sandbox — demo sessions and the backend-less file:// bundle
+    // only; a live http(s) session always takes the real endpoint below.
+    // Mirrors the 14-day window but stays repeatable (a demo dead-end with
+    // no billing would be pointless), so no one-per-account rule.
     state.tier = "pro";
     state.trial = new Date(Date.now() + 14 * 86400000).toISOString();
     persist();
@@ -249,8 +262,20 @@ export function bootAuth() {
 
   if (!state.token || offline()) return;
 
-  // Revalidate real sessions; a 401 (incl. a stale demo token meeting a live
-  // backend) logs out cleanly. Network errors keep the session (offline grace).
+  // A stored demo session only exists in demo contexts. Under ?demo=1 it
+  // persists as-is (nothing to validate); on a real origin it isn't a
+  // session at all — drop it locally rather than 401-ing a known-fake
+  // token against the backend.
+  if (state.demo) {
+    if (demoContext()) return;
+    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+    persist();
+    announce();
+    return;
+  }
+
+  // Revalidate real sessions; a 401 logs out cleanly. Network errors keep
+  // the session — feed-loss grace; live.js banners the outage (C5 keeps this).
   call("/api/auth/me", { method: "GET", token: state.token })
     .then((me) => {
       state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, demo: false };

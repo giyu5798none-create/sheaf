@@ -103,8 +103,9 @@ export function openAuthModal({ mode = "signin" } = {}) {
     try {
       const res = cur === "signin" ? await login(email, pw) : await signup(email, pw);
       if (res.demo) {
-        // brief honest interstitial, then proceed
-        fail("Offline demo — backend unreachable, sign-in simulated locally.");
+        // brief honest interstitial, then proceed (file:// bundle / ?demo=1
+        // preview only — nothing was sent to a server)
+        fail("Offline demo — sign-in simulated locally; nothing was sent to a server.");
         errEl.classList.add("am-error-demo");
         setTimeout(teardown, 1400);
       } else {
@@ -116,9 +117,12 @@ export function openAuthModal({ mode = "signin" } = {}) {
       // Server copy is deliberately uniform (no account enumeration): signup
       // failures come back 400 "unable to create an account with these
       // details". Re-case it for the form and add generic, non-leaking advice.
+      // No .status = network failure / timeout — the backend was never
+      // reached; say so instead of demo-degrading (C5).
       fail(e.status === 401 ? "Invalid email or password."
         : e.status === 429 ? "Too many attempts — try again in a minute."
         : e.status === 400 && cur === "signup" ? "Unable to create an account with these details. If you already have an account, try signing in."
+        : !e.status ? "Can't reach Sheaf — check that the backend is running, then try again."
         : e.message || "Something went wrong.");
     }
   }, { signal });

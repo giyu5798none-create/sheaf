@@ -3,6 +3,95 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C5 — Demo fallback no longer swallows real login failures
+
+Before: `credentialCall` (frontend/src/auth.js) demo-degraded on ANY
+status-less failure — a 2.5 s timeout or a briefly-down backend turned a
+failed credential check into an apparent login, silently, for whatever
+password was typed. After: the simulated sign-in is reachable **only in
+demo contexts** — `demoContext()` = `file:` protocol (the share bundle;
+`offline()` unchanged) **or an explicit `?demo=1` query**. Both options
+from the prompt were taken; the flag is documented in the module header.
+Why keep the flag: it's the only way to preview/verify the sandbox over
+http (this machine's embedded browser pane refuses `file://`, and the
+"serve the bundle over a second port" review workflow relies on http), and
+it makes the choice explicit instead of inferred from failure. The flag
+lives in `location.search`, so it survives hash navigation but not a
+shared link without it. It governs **sign-in only** — an existing live
+session is never demoted by it, and a real login attempt under the flag is
+simulated (never sent), by design.
+
+On http(s), `credentialCall` no longer catches anything: 4xx propagates
+with `.status` (existing form copy), and a status-less network
+failure/timeout now renders **"Can't reach Sheaf — check that the backend
+is running, then try again."** in the modal's standard error style
+(authmodal.js). No session is created; the modal stays open for retry.
+
+`bootAuth` grew a demo-blob branch: a stored demo session on a real origin
+without the flag isn't a session at all — it's dropped **locally and
+synchronously** (previously it round-tripped the literal token "demo" to
+the backend to be 401'd; now zero requests). Under `?demo=1` it persists
+untouched. The live-session path is unchanged and re-verified: only a 401
+logs out; network failures keep the session (feed-loss grace — live.js
+banners/badges the outage).
+
+Task-4 grep: `auth.upgrade()` has exactly two call sites — paywall.js
+(dialog CTA) and pages/upgrade.js — both funnel through the
+`state.demo || offline()` branch in auth.js. `state.demo` is only
+creatable via `demoSession()`, which only runs inside `demoContext()`, and
+`offline()` means file:// where no backend exists — so no live http(s)
+session can reach the self-flip. Proven behaviorally: a live throwaway's
+upgrade fired one real `POST /api/auth/upgrade` and took the
+server-issued trial (no `demo` flag in the result).
+
+Two honest nuances. (1) The modal's demo interstitial ("Offline demo —
+…") is currently never visible: the sign-in's `gf:auth` triggers a
+navigate, and B2's `closeAllOverlays()` tears the modal down before the
+1400 ms interstitial can be read. Pre-existing since B2, cosmetic — the
+persistent OFFLINE DEMO sidebar label and data badge carry the honesty —
+left as-is; its copy was still corrected (no longer claims "backend
+unreachable", which `?demo=1` made untrue). (2) Behavior change for the
+bundle-over-http workflow: sign-in there now needs `?demo=1` (it's a real
+origin with no reachable backend, so it honestly errors otherwise). Real
+double-clicked `file://` bundles are untouched — `offline()` short-circuits
+first.
+
+Verified in-browser, three origins. Real origin + backend up: wrong
+password → "Invalid email or password.", no session; injected demo blob →
+dropped at boot, **zero** `/api/auth/me` calls; live signup → real
+server-side trial, throwaway deleted. Real origin + unreachable backend
+(CORS-refused second port — same status-less failure shape as
+backend-down): login attempt → can't-reach copy, modal open, **no session
+created** (the C5 bug, gone); injected live session survives reload
+(grace, badge degrades honestly); `?demo=1` → simulated sign-in with zero
+auth requests, OFFLINE DEMO label, persists across reload, `upgrade()`
+self-flips locally (zero requests, `demo:true`), flag stripped → dropped.
+Share bundle regenerated (45 modules, 0 leaked imports), boots clean over
+http (no errwatch badge, no console errors), same no-flag error + `?demo=1`
+demo behavior. errwatch summary 0 throughout. Frontend-only — no pytest
+angle for D1 (as with B1/B2); the matrix above is the regression script.
+
+The prompt's literal VERIFY block was then run as written, on
+`localhost:4173` with the backend genuinely killed (not just CORS-blocked):
+(1) backend running, wrong password → "Invalid email or password.", no
+demo. (2) backend killed, login attempt → "Can't reach Sheaf — check that
+the backend is running, then try again.", modal stays open, **no session
+created, no demo labeling anywhere** (authMode "none", no OFFLINE DEMO
+text). (3) share build demo mode: the embedded browser pane used for
+verification refuses `file://` navigation, so this leg is verified
+structurally rather than driven: the compiled bundle contains the intact
+gate (`demoContext() = offline() || ?demo=1`, `offline()` byte-identical
+to pre-C5, short-circuiting **before** the flag or any network code), and
+the very same compiled script executed cleanly in-pane over http where
+`?demo=1` exercised the identical `demoSession()` path with OFFLINE DEMO
+labeling — a double-clicked Sheaf.html eyeball remains the one human check.
+(4) backend killed while logged in → session persists across reload
+(authMode stays "live"), badge flips to SIMULATED immediately, and after
+the third failed 60 s quote poll the "Live feed unreachable — showing
+simulated data." banner appears with its Retry control. Backend restarted
+after the run; QA throwaways deleted (users table back to the 3 real
+accounts); errwatch 0 end to end.
+
 ## 2026-07-23 · C4 — PBKDF2 600k + transparent rehash on login
 
 `_PBKDF2_ITERS` is now **600_000** (auth.py); every new hash — signup,
