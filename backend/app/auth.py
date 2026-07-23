@@ -14,7 +14,9 @@ would reopen the same enumeration hole). Error contract for
 the account-management endpoints: 401 = dead/missing session, 403 = wrong
 password re-entry (deliberately distinct from session death so the frontend
 can tell them apart), 422 = validation, 404 = unknown session id,
-429 = per-IP rate limit on the two credential endpoints (10/min),
+429 = credential throttle (C6: SQLite-backed, survives restarts — login
+counts FAILURES per identity 10/15 min and per client 30/15 min, signup and
+org-join count attempts per client 30/15 min; uniform body across scopes),
 409 on /upgrade = trial already used (one per account) or already pro.
 """
 import hashlib
@@ -23,13 +25,12 @@ import logging
 import re
 import secrets
 import sqlite3
-import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
 
-from . import db
+from . import config, db
 
 router = APIRouter(prefix="/api/auth")
 
@@ -48,6 +49,23 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _client_ip(request):
+    """Client IP for throttle scopes + auth logs. With TRUST_PROXY set, take
+    the FIRST hop of X-Forwarded-For — the original client, PROVIDED the edge
+    proxy overwrites the client-supplied header. A proxy that merely appends
+    lets any client spoof the first hop: dodge their own IP throttle, or fill
+    a victim address's window — so the flag stays off unless the proxy in
+    front is yours and configured that way. Off (default), the direct socket
+    peer can't be spoofed, but behind a proxy it is the proxy's own address
+    for every request (collective throttling — the trade-off .env.example
+    documents). CAVEAT the C6 verify caught live: request.client is only
+    socket truth when uvicorn runs with --no-proxy-headers (READMEs updated) —
+    uvicorn's own proxy middleware is ON by default and trusts loopback
+    peers' X-Forwarded-For, rewriting request.client before the app sees it,
+    so on a localhost deploy any local client could pick its own scope."""
+    if config.TRUST_PROXY and request is not None:
+        first = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if first:
+            return first
     return request.client.host if request and request.client else "?"
 
 
@@ -57,28 +75,82 @@ def _mask_email(email):
     return (local[:1] + "***@" + domain) if domain else "***"
 
 
-# ---------- Per-IP rate limit (credential endpoints only) ----------
-# Stdlib token bucket: {ip: [monotonic hit timestamps]}, pruned on access.
-# In-memory on purpose — single-process local deployment; a restart forgives
-# everyone, which is fine for an anti-hammering floor (not a security boundary).
-_RATE_MAX = 10       # attempts…
-_RATE_WINDOW_S = 60  # …per rolling minute per IP
-_rate_hits = {}
+# ---------- Credential throttle (C6: durable, proxy-aware) ----------
+# SQLite-backed (login_attempts table) so limits survive restarts and any
+# future multi-worker deployment — the predecessor was an in-process dict a
+# restart forgave entirely, and it was the only brute-force control. Login
+# counts FAILURES (a success proves the caller isn't guessing) against two
+# scopes: the identity, so a distributed guess at one account trips at 10
+# regardless of source IPs, and the client, so one box can't spray many
+# accounts past 30. Signup and org-join count EVERY attempt instead —
+# success is the abuse vector there (mass account creation, invite-code
+# probing), and each signup burns a 600k-iteration PBKDF2 hash of CPU.
+# Throttled (429) attempts are never recorded, so the window fully drains
+# 15 minutes after the last counted attempt — no permanent lockout. The
+# 429 body is byte-identical for every scope: which limit tripped, and
+# whether the account exists, is not for the caller to learn.
+_ATTEMPT_WINDOW_MIN = 15
+_MAX_ID_FAILS = 10   # login failures per identity per window
+_MAX_CLIENT = 30     # login failures / signup attempts / join attempts per client per window
+_THROTTLE_DETAIL = "too many attempts, try later"
 
 
-def _rate_limit(request):
-    ip = _client_ip(request)
-    now = time.monotonic()
-    if len(_rate_hits) > 512:  # bound memory across many IPs: drop fully-expired buckets
-        for stale in [k for k, v in _rate_hits.items() if not v or now - v[-1] >= _RATE_WINDOW_S]:
-            del _rate_hits[stale]
-    hits = [t for t in _rate_hits.get(ip, []) if now - t < _RATE_WINDOW_S]
-    if len(hits) >= _RATE_MAX:
-        _rate_hits[ip] = hits  # limit hits do NOT extend the window — no permanent lockout
-        log.info("rate limit tripped on auth endpoint from %s", ip)
-        raise HTTPException(429, "too many attempts — try again in a minute")
-    hits.append(now)
-    _rate_hits[ip] = hits
+def _id_scope(email):
+    # sha256 of the normalized address, not the address itself: the throttle
+    # table never stores PII, and rows for unknown-email probes don't build a
+    # directory of guessed addresses at rest.
+    return "id:" + hashlib.sha256(email.encode("utf-8")).hexdigest()
+
+
+def _scope_for_log(scope):
+    # id: scopes are pseudonymous hashes — truncate like the public session
+    # sids; ip:/signup:/join: scopes are short and meaningful, log whole.
+    return scope[:19] + "…" if scope.startswith("id:") else scope
+
+
+def _throttle_check(scopes):
+    """Raise the uniform 429 if any (scope, limit) has spent its budget within
+    the rolling window. Read-only, own short connection — safe to call before
+    or inside a caller's transaction."""
+    cutoff = (_now() - timedelta(minutes=_ATTEMPT_WINDOW_MIN)).isoformat(timespec="seconds")
+    with db.connect() as conn:
+        for scope, limit in scopes:
+            n = conn.execute(
+                "SELECT COUNT(*) FROM login_attempts WHERE scope = ? AND at >= ?",
+                (scope, cutoff),
+            ).fetchone()[0]
+            if n >= limit:
+                log.info("throttle tripped (%s)", _scope_for_log(scope))
+                raise HTTPException(429, _THROTTLE_DETAIL)
+
+
+def _throttle_note(scopes):
+    """Record one counted attempt per scope. Own connection ON PURPOSE: the
+    caller is usually about to raise (login's 401), which unwinds ITS
+    transaction — db.connect commits only on clean exit, so a note written on
+    the caller's conn would silently roll back (the C1 lazy-purge bug class)."""
+    at = _now().isoformat(timespec="seconds")
+    with db.connect() as conn:
+        conn.executemany("INSERT INTO login_attempts (scope, at) VALUES (?, ?)",
+                         [(s, at) for s in scopes])
+
+
+def _throttle_take(request, kind):
+    """Check-then-record for the attempt-counted endpoints (signup, org join):
+    one call at the top and every allowed attempt spends budget, succeed or
+    fail — the drop-in replacement for the old _rate_limit call shape."""
+    scope = kind + ":" + _client_ip(request)
+    _throttle_check([(scope, _MAX_CLIENT)])
+    _throttle_note([scope])
+
+
+def purge_stale_attempts():
+    """Daily sweep, riding C1's sessions_cleanup scheduler job: rows older
+    than the window are dead weight — the count queries already ignore them.
+    Returns the delete count for the scheduler log."""
+    cutoff = (_now() - timedelta(minutes=_ATTEMPT_WINDOW_MIN)).isoformat(timespec="seconds")
+    with db.connect() as conn:
+        return conn.execute("DELETE FROM login_attempts WHERE at < ?", (cutoff,)).rowcount
 
 
 class Credentials(BaseModel):
@@ -273,7 +345,7 @@ def require_pro(authorization: str = Header(default=None)):
 
 @router.post("/signup", status_code=201)
 def signup(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
-    _rate_limit(request)
+    _throttle_take(request, "signup")
     email = creds.email.strip().lower()
     if not _EMAIL_RE.match(email):
         raise HTTPException(422, "invalid email address")
@@ -302,8 +374,12 @@ def signup(creds: Credentials, request: Request, user_agent: str = Header(defaul
 
 @router.post("/login")
 def login(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
-    _rate_limit(request)
+    # Normalized exactly like the row lookup below, so the identity scope and
+    # the account it protects can never drift apart.
     email = creds.email.strip().lower()
+    id_scope = _id_scope(email)
+    ip_scope = "ip:" + _client_ip(request)
+    _throttle_check([(id_scope, _MAX_ID_FAILS), (ip_scope, _MAX_CLIENT)])
     with db.connect() as conn:
         row = conn.execute(
             "SELECT id, pw_hash, salt, pw_iters FROM users WHERE email = ?",
@@ -311,6 +387,7 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
         ).fetchone()
         # Same 401 for unknown email and bad password — no account enumeration.
         if not row or not _check_password(row, creds.password):
+            _throttle_note([id_scope, ip_scope])
             log.info("failed login for %s from %s", _mask_email(email), _client_ip(request))
             raise HTTPException(401, "invalid credentials")
         if row["pw_iters"] < _PBKDF2_ITERS:
@@ -324,6 +401,12 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
                 (_hash_pw(creds.password, salt, _PBKDF2_ITERS), salt,
                  _PBKDF2_ITERS, row["id"]))
         token = _new_session(conn, row["id"], user_agent)
+        # Proven owner ⇒ forgive the identity's failure tally (their own typos
+        # plus anyone else's guesses at this address). Deliberately NOT the
+        # client scope: logging in to an account you control must not refuel
+        # an IP budget being spent spraying other accounts. Rides this conn —
+        # commits atomically with the session on the clean exit.
+        conn.execute("DELETE FROM login_attempts WHERE scope = ?", (id_scope,))
         # Build client state directly (never round-trips /me) from the shared
         # resolver — login agrees with /me about tier/org by construction
         # (DEBT-8: this used to hand-duplicate the org join here).

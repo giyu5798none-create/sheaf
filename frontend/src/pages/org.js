@@ -40,7 +40,7 @@ function handle401(e) {
 }
 
 function failMsg(e) {
-  if (e.status === 429) return "Too many attempts — wait a minute, then try again.";
+  if (e.status === 429) return "Too many attempts — wait about 15 minutes, then try again.";
   if (e.status === 401) return "Session expired — sign in again.";
   return e.status ? (e.message || `Error ${e.status}`) : "Backend unreachable — try again.";
 }
@@ -187,7 +187,7 @@ function renderNoOrg(el, sig) {
       jBtn.disabled = false; jBtn.textContent = "Join organization";
       handle401(e);
       setErr(jCode, jErr,
-        e.status === 429 ? "Too many attempts — wait a minute, then try again."
+        e.status === 429 ? "Too many attempts — wait about 15 minutes, then try again."
         : e.status === 404 ? "That invite code is invalid or expired."
         : e.status === 409 ? (e.message || "Couldn't join — you may already be in an org, or it's full.")
         : failMsg(e));

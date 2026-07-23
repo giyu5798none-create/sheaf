@@ -3,6 +3,96 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C6 — Durable, proxy-aware login rate limiting
+
+Before: an in-process dict keyed on the direct client IP (10 attempts/min
+across signup+login+org-join) — reset by every restart, collective behind
+any proxy, and the only brute-force control. After: a SQLite-backed
+throttle (`login_attempts` table) that survives restarts and would survive
+a move to multiple workers.
+
+**Design deviation (the prompt allowed it, justified in the schema
+comment):** one row per COUNTED attempt instead of the suggested
+`(scope, window_start, count)` counter. Rows make the 15-minute window
+truly rolling — a fixed-bucket counter admits up to 2× the limit across
+every bucket boundary — clearing and purging are plain DELETEs, and
+storage self-bounds because throttled (429) attempts are never recorded,
+which also means no permanent lockout: the window fully drains 15 minutes
+after the last counted attempt.
+
+Scopes, per spec: `id:<sha256 of the normalized email>` at 10 login
+FAILURES / 15 min (normalized exactly like the user-row lookup, so scope
+and account can't drift), and `ip:<client>` at 30 / 15 min. A successful
+login clears its identity's tally only — deliberately not the client
+scope, so logging in to an account you control can't refuel an IP budget
+being spent spraying other accounts. The 429 body is byte-identical
+across every scope (`{"detail":"too many attempts, try later"}`):
+which limit tripped, and whether the account exists, stays unleaked.
+
+**Extension beyond the prompt (its premise was one endpoint short):** the
+old limiter also guarded signup and org-join. "Remove the old in-memory
+limiter" alone would have left both unthrottled, so they moved onto the
+same table as attempt-counted per-client scopes (`signup:`/`join:`,
+30/15 min — every attempt spends budget, succeed or fail, because success
+IS the abuse vector there: mass account creation and invite-code probing,
+and each signup burns a 600k-iteration PBKDF2 hash of CPU).
+
+`TRUST_PROXY` env (default false, documented in `.env.example` +
+`config.py`): when true, `_client_ip` takes the FIRST hop of
+X-Forwarded-For; the spoofing trade-off is commented at the site (first
+hop is client-forgeable unless the proxy overwrites the header). The
+daily `sessions_cleanup` job from C1 now also purges attempt rows older
+than the window. Frontend: the three hardcoded 429 strings
+(authmodal.js, org.js ×2) said "wait a minute" — updated to "wait about
+15 minutes" to match the new window.
+
+**Real finding caught by the verify, worth knowing about:** with
+`TRUST_PROXY` OFF, a spoofed X-Forwarded-For was still honored — because
+**uvicorn's own ProxyHeadersMiddleware is ON by default and trusts
+loopback peers** (`forwarded_allow_ips` defaults to `127.0.0.1`), so it
+rewrote `request.client` from the attacker-suppliable header before the
+app ever saw it (proved live: the failure logged as "from 10.0.0.1" off
+a curl from localhost). On any localhost deployment that let every local
+client pick its own throttle scope, and behind a same-host proxy it
+would have silently double-resolved against TRUST_PROXY. Fix: the app is
+now the single owner of client-IP resolution — every documented run
+command (both READMEs, main.py docstring) carries `--no-proxy-headers`,
+with the reasoning next to each.
+
+VERIFY (scripted, 38/39 first pass; the one failure was the uvicorn
+finding above, then the XFF legs re-ran 12/12 under the corrected
+launch): 10 wrong-password logins → 11th is 429; **the 429 survives a
+uvicorn restart** (the prompt's durability leg); correct login for a
+different email from the same IP works (200) until the IP scope trips at
+30 — after which even valid credentials 429; success resets the identity
+counter (5 fails → login → 9 more fails all 401, no premature trip);
+429'd attempts don't extend windows (rows pinned at 10 through repeated
+hits); trip bodies byte-identical across id/ip/signup scopes; TRUST_PROXY
+off ignores XFF (429 keyed to the socket peer), on takes exactly the
+first hop (`ip:203.0.113.9` recorded, second hop unused, no-XFF falls
+back to the peer); purge removed exactly the seeded stale row and kept
+fresh ones; signup budget trips at 31st attempt with no junk accounts
+created; join attempts recorded under their own scope. Browser pane:
+10 fetch failures + a real modal submit → the modal renders the new
+15-minute copy, no session created, errwatch clean; bundle regen
+(45 modules) boots clean. Throwaway accounts deleted, attempt table left
+empty, `.env` restored (3 real accounts, untouched). Post-commit, the
+prompt's literal VERIFY block re-ran as ONE continuous sequence on the
+final launch config (`--no-proxy-headers`) — 18/18: ten 401s → 11th 429
+→ uvicorn restart → still 429; different email 200 at ip=10; 5 fails →
+success → identity tally cleared → 9 more fails all 401; ip filled to 30
+→ the same correct credentials 429; pytest absent (D1); cleanup re-left
+the table empty and the 3 real accounts untouched.
+
+No pytest yet (D1). Additions for its checklist: durable-429 (seed rows,
+fresh TestClient, assert 429 before any password check), success clears
+identity but not client scope, scope independence, `_client_ip` unit
+tests for both TRUST_PROXY settings + first-hop parsing, purge keeps
+in-window rows, signup/join attempt budgets, uniform-429-body equality
+across scopes — and run the suite's app under `--no-proxy-headers`
+semantics (TestClient bypasses uvicorn, so client-IP tests should fake
+`request.client` / headers directly).
+
 ## 2026-07-23 · C5 — Demo fallback no longer swallows real login failures
 
 Before: `credentialCall` (frontend/src/auth.js) demo-degraded on ANY

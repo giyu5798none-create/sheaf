@@ -38,7 +38,10 @@ No Node.js anywhere — the frontend is deliberately no-build.
 # Backend (Python 3.9+). The SQLite DB auto-creates on startup.
 cd grainflow/backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m uvicorn app.main:app --port 8000
+# --no-proxy-headers: the app resolves client IPs itself (TRUST_PROXY in
+# backend/.env) — uvicorn's default proxy-header handling trusts loopback
+# peers' X-Forwarded-For, which would let local clients spoof throttle scopes.
+.venv/bin/python -m uvicorn app.main:app --port 8000 --no-proxy-headers
 
 # Frontend (separate terminal)
 cd grainflow/frontend

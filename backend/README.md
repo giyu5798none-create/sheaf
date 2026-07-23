@@ -36,8 +36,15 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env                          # optional: add NASS_API_KEY
 .venv/bin/python -m scripts.init_db           # create + seed the SQLite DB
-.venv/bin/python -m uvicorn app.main:app --port 8000
+.venv/bin/python -m uvicorn app.main:app --port 8000 --no-proxy-headers
 ```
+
+`--no-proxy-headers` matters: uvicorn's own proxy-header middleware is ON by
+default and trusts X-Forwarded-For from loopback peers, silently rewriting
+`request.client` before the app sees it — on a localhost deployment that
+lets any local client pick its own credential-throttle scope, and it
+double-resolves against the app's own `TRUST_PROXY` logic. The flag makes
+the app the single owner of client-IP resolution.
 
 On this machine the venv + a serving mirror live in the session scratchpad
 (the Browser-pane launcher can't read `~/Desktop`); see `.claude/launch.json`
@@ -63,6 +70,16 @@ loopback-only, and startup logs a one-line warning. With the token set, the
 is spoofable behind a reverse proxy. Either way, repeat triggers of the same
 source inside 60s get a 429 (per-source cooldown, read from `ingest_log`, so
 scheduler runs count too — it protects the upstream feeds, not the server).
+
+Credential endpoints throttle through the `login_attempts` table, so limits
+survive restarts: login counts *failures* — 10 per 15 min per identity, 30
+per 15 min per client IP (a successful login clears its identity's tally) —
+while signup and org-join count every attempt per client. Behind a reverse
+proxy, set `TRUST_PROXY=1` in `.env` so throttle scopes key on the first
+`X-Forwarded-For` hop instead of the proxy's own address — but only when the
+proxy in front overwrites that header (trade-off documented in
+`.env.example`; without the flag, all users behind the proxy share one
+throttle scope).
 
 The frontend server (`frontend/serve.py`) sends the app's security headers:
 Content-Security-Policy (`script-src 'self'` is the XSS→token-theft

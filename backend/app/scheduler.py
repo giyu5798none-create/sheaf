@@ -20,7 +20,7 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from . import db
-from .auth import purge_expired_sessions
+from .auth import purge_expired_sessions, purge_stale_attempts
 from .ingestion import base
 from .ingestion.connectors import (yahoo_futures, open_meteo, nasa_power, nass_quickstats,
                                    gdelt, cftc_cot, usda_psd, curve_chain)
@@ -156,10 +156,15 @@ async def _curve_job():
 
 async def _sessions_job():
     # C1 hygiene: the lazy purge in _user_for_token only catches tokens that
-    # get presented again — sweep the abandoned ones daily.
+    # get presented again — sweep the abandoned ones daily. C6 rides along:
+    # throttle rows older than their 15-min window are dead weight too (the
+    # count queries already ignore them; this just keeps the table tiny).
     purged = await _to_thread(purge_expired_sessions)
     if purged:
         log.info("purged %d expired session(s)", purged)
+    stale = await _to_thread(purge_stale_attempts)
+    if stale:
+        log.info("purged %d stale login-attempt row(s)", stale)
 
 
 def _table_empty(table):

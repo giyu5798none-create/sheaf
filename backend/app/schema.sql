@@ -239,3 +239,18 @@ CREATE TABLE IF NOT EXISTS org_desks (       -- published My Space desk template
   UNIQUE (org_id, name)
 );
 CREATE INDEX IF NOT EXISTS ix_org_desks_org ON org_desks(org_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (  -- C6 durable credential throttle (auth.py)
+  -- One row per COUNTED attempt rather than a (scope, window_start, count)
+  -- counter: rows make the 15-min window truly rolling (a fixed-bucket counter
+  -- lets 2x the limit through at every boundary), clearing and purging are
+  -- plain DELETEs, and storage self-bounds because throttled (429) attempts
+  -- are never recorded. Scope key shapes:
+  --   id:<sha256 of lowercased email>   login failures per identity
+  --   ip:<client>                       login failures per client
+  --   signup:<client> | join:<client>   ALL attempts per client (success is
+  --                                     the abuse vector on those endpoints)
+  scope TEXT NOT NULL,
+  at    TEXT NOT NULL                        -- ISO UTC; compared lexicographically
+);
+CREATE INDEX IF NOT EXISTS ix_login_attempts_scope ON login_attempts(scope, at);

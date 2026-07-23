@@ -21,6 +21,11 @@ FAS_API_KEY = os.environ.get("FAS_API_KEY", "").strip() or None
 # Shared secret for POST /api/refresh/{source} (sent as header X-Admin-Token).
 # Unset ⇒ the endpoint stays dev-open: loopback-only, with a startup warning.
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip() or None
+
+# Trust X-Forwarded-For when resolving client IPs (credential throttle scopes +
+# auth logs). Default false = direct socket peer. See .env.example for both
+# failure modes; the spoofing trade-off is commented at auth._client_ip.
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
 PORT = int(os.environ.get("GRAINFLOW_PORT", "8000"))
 CORS_ORIGINS = [
     o.strip() for o in os.environ.get(

@@ -1,7 +1,10 @@
 """Grainflow backend entrypoint. FastAPI app with CORS for the dev frontend,
 DB init on startup, and (from P2) the ingestion scheduler in the lifespan.
 
-Run: uvicorn app.main:app --port 8000 --app-dir <backend dir>
+Run: uvicorn app.main:app --port 8000 --no-proxy-headers --app-dir <backend dir>
+(--no-proxy-headers: the app owns client-IP resolution — see auth._client_ip;
+uvicorn's default proxy-header middleware trusts loopback peers' XFF and
+would rewrite request.client before the app sees it.)
 """
 import logging
 from contextlib import asynccontextmanager

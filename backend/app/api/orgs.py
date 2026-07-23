@@ -26,7 +26,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
 
 from .. import db
-from ..auth import (_bearer, _effective_tier, _mask_email, _now, _rate_limit,
+from ..auth import (_bearer, _effective_tier, _mask_email, _now, _throttle_take,
                     _user_for_token)
 from ..symbols import YAHOO
 
@@ -356,7 +356,10 @@ def revoke_invite(code: str, authorization: str = Header(default=None)):
 
 @router.post("/join")
 def join_org(body: JoinBody, request: Request, authorization: str = Header(default=None)):
-    _rate_limit(request)  # shared per-IP bucket — join is anonymous-code redemption
+    # Per-client attempt budget (C6 durable throttle, own join: scope — no
+    # longer sharing login's bucket, whose counts are now failures-only):
+    # join is anonymous-code redemption, so every attempt spends budget.
+    _throttle_take(request, "join")
     code = (body.code or "").strip()
     with db.connect() as conn:
         # Serialize concurrent redemptions of the same code under a write lock:

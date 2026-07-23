@@ -120,7 +120,7 @@ export function openAuthModal({ mode = "signin" } = {}) {
       // No .status = network failure / timeout — the backend was never
       // reached; say so instead of demo-degrading (C5).
       fail(e.status === 401 ? "Invalid email or password."
-        : e.status === 429 ? "Too many attempts — try again in a minute."
+        : e.status === 429 ? "Too many attempts — wait about 15 minutes, then try again."
         : e.status === 400 && cur === "signup" ? "Unable to create an account with these details. If you already have an account, try signing in."
         : !e.status ? "Can't reach Sheaf — check that the backend is running, then try again."
         : e.message || "Something went wrong.");
