@@ -13,6 +13,7 @@
 // Named imports/exports only — the share bundler (bundle.py) requires it.
 
 import { contracts, bySymbol, regions, liveSymbols, replaceDaily, dataMode, microTicksOn, news, repairQuote } from "./data.js";
+import { authToken } from "./auth.js";
 
 const API = window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const QUOTE_POLL_MS = 60_000;
@@ -44,8 +45,19 @@ export async function getJSON(path) {
     if (Object.prototype.hasOwnProperty.call(snap, path)) return snap[path];
     throw new Error(`${path} → not in snapshot`);
   }
-  const res = await fetch(API + path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`${path} → ${res.status}`);
+  // Session attached when one exists: the Pro data routes (COT/S&D/curve) are
+  // enforced server-side now. Free routes ignore the header, so one seam
+  // serves every caller.
+  const token = authToken();
+  const res = await fetch(API + path, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) {
+    const err = new Error(`${path} → ${res.status}`);
+    err.status = res.status; // callers tell gated (401/403) apart from down
+    throw err;
+  }
   return res.json();
 }
 

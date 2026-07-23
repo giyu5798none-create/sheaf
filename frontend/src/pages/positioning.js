@@ -131,7 +131,7 @@ function chartSvg(data) {
 
 /* ---------- render ---------- */
 
-export function render(el) {
+export function render(el, params = {}) {
   const head = `
     <header class="page-head">
       <span class="microlabel">Positioning desk</span>
@@ -204,6 +204,9 @@ export function render(el) {
 
   async function loadLatest() {
     twrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading CFTC positioning…</div>`;
+    // Teaser preview (free tier): the page sits blurred under the unlock card,
+    // and COT is Pro server-side now — skip the fetch, it would just 403.
+    if (params.preview) return;
     try {
       const rows = await getJSON("/api/cot");
       if (sig?.aborted) return;
@@ -241,6 +244,7 @@ export function render(el) {
 
   function loadChart(root) {
     cwrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${root} series…</div>`;
+    if (params.preview) return; // teaser preview — same reason as loadLatest
     fetchSeries(root).then((data) => {
       if (sig?.aborted || posState.root !== root) return;
       if (!data.series.length) {

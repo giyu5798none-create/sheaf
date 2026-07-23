@@ -44,8 +44,18 @@ const MIN_COT = 26; // weekly reports needed before a positioning percentile is 
 
 /* ---------- cached backend reads (file:// → null, never a fetch) ---------- */
 
+// Sentinel for a 401/403 from a Pro-gated endpoint (COT/S&D/curve): a
+// DIFFERENT truth than null (unavailable). The data exists — this account
+// can't see it — so the factor must say "Pro", not pretend the feed is down.
+const GATED = { gated: true };
+
 const cache = new Map();
 const inflight = new Map();
+
+// Entitlements changed (login/logout/trial) → every cached read, including
+// cached GATED sentinels, is stale. Clear; the gf:auth → navigate() re-render
+// refetches with the new session.
+window.addEventListener("gf:auth", () => cache.clear());
 
 function cachedGet(key, path) {
   if (location.protocol === "file:" && !window.__SHEAF_SNAPSHOT) return Promise.resolve(null); // offline bundle (real-data snapshot bypasses this)
@@ -53,7 +63,11 @@ function cachedGet(key, path) {
   if (inflight.has(key)) return inflight.get(key);
   const p = getJSON(path)
     .then((d) => { cache.set(key, d); inflight.delete(key); return d; })
-    .catch(() => { inflight.delete(key); return null; }); // null = honestly unavailable
+    .catch((e) => {
+      inflight.delete(key);
+      if (e.status === 401 || e.status === 403) { cache.set(key, GATED); return GATED; } // cached: every root asks the same question
+      return null; // null = honestly unavailable
+    });
   inflight.set(key, p);
   return p;
 }
@@ -134,8 +148,9 @@ function momentumDim(c) {
   };
 }
 
-function positioningDim(root, latestRow, series) {
+function positioningDim(root, latestRow, series, gated) {
   const base = { key: "positioning", label: "Fund positioning", source: "CFTC disaggregated", mode: "weekly" };
+  if (gated) return { ...base, score: null, value: "—", note: "Pro feature" };
   if (!latestRow) return { ...base, score: null, value: "—", note: "Needs live backend" };
   const net = latestRow.mmNet;
   let score = null, pctileNote = "loading…";
@@ -155,10 +170,11 @@ function positioningDim(root, latestRow, series) {
   };
 }
 
-function fundamentalsDim(root, sndData) {
+function fundamentalsDim(root, sndData, gated) {
   const base = { key: "fundamentals", label: "Balance sheet", source: "USDA FAS PSD", mode: "world · annual" };
   const commodity = PSD_FOR[root];
   if (!commodity) return { ...base, score: null, value: "—", note: `No USDA PSD sheet for ${bySymbol(root).name.toLowerCase()}` };
+  if (gated) return { ...base, score: null, value: "—", note: "Pro feature" };
   if (!sndData || !sndData.years || !Object.keys(sndData.years).length) {
     return { ...base, score: null, value: "—", note: location.protocol === "file:" ? "Needs live backend" : "S&D pending (FAS key)" };
   }
@@ -198,8 +214,9 @@ function weatherDim(root) {
   };
 }
 
-function curveDim(root, curveData) {
+function curveDim(root, curveData, gated) {
   const base = { key: "curve", label: "Curve structure", source: "Yahoo (delayed)", mode: "delayed" };
+  if (gated) return { ...base, score: null, value: "—", note: "Pro feature" };
   if (!curveData || !Array.isArray(curveData.chain) || curveData.chain.length < 2) {
     return { ...base, score: null, value: "—", note: curveData ? "Chain too short" : "Needs live backend" };
   }
@@ -248,23 +265,27 @@ export function radarSync(root) {
   return { root, name: c.name, contract: c, dims, composite: composite(dims), pending: true };
 }
 
-// Full read: awaits the cached backend factors (COT, PSD, curve) and folds them in.
+// Full read: awaits the cached backend factors (COT, PSD, curve) and folds them
+// in. A gated (non-Pro) factor stays out of the mean and labels itself "Pro
+// feature" — the composite is honest about running on fewer factors, never
+// faked ("N of 5 factors" tracks it automatically).
 export async function computeRadar(root) {
   const c = bySymbol(root);
   const commodity = PSD_FOR[root];
   const [latest, seriesData, sndData, curveData] = await Promise.all([
     cotLatest(), cotSeries(root), commodity ? sndFetch(commodity) : Promise.resolve(null), curveFetch(root),
   ]);
+  const cotGated = latest === GATED || seriesData === GATED;
   const latestRow = Array.isArray(latest) ? latest.find((r) => r.root === root) : null;
-  const series = seriesData && Array.isArray(seriesData.series) ? seriesData.series : null;
+  const series = seriesData && seriesData !== GATED && Array.isArray(seriesData.series) ? seriesData.series : null;
   const dims = [
     momentumDim(c),
-    positioningDim(root, latestRow, series),
-    fundamentalsDim(root, sndData),
+    positioningDim(root, latestRow, series, cotGated),
+    fundamentalsDim(root, sndData === GATED ? null : sndData, sndData === GATED),
     weatherDim(root),
-    curveDim(root, curveData),
+    curveDim(root, curveData === GATED ? null : curveData, curveData === GATED),
   ];
-  return { root, name: c.name, contract: c, dims, composite: composite(dims), pending: false, offline: location.protocol === "file:" && !window.__SHEAF_SNAPSHOT, series };
+  return { root, name: c.name, contract: c, dims, composite: composite(dims), pending: false, offline: location.protocol === "file:" && !window.__SHEAF_SNAPSHOT, series, seriesGated: cotGated };
 }
 
 /* ---------- shared render helpers (page + widget speak one language) ---------- */

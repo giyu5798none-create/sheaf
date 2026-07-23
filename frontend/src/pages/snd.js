@@ -132,7 +132,7 @@ function trendSvg(points, scopeLabel) { // points: [{year, pct}] ascending
 
 /* ---------- render ---------- */
 
-export function render(el) {
+export function render(el, params = {}) {
   const head = `
     <header class="page-head">
       <span class="microlabel">Supply &amp; demand</span>
@@ -250,6 +250,9 @@ export function render(el) {
     const commodity = sndState.commodity;
     twrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${commodity} balance sheet…</div>`;
     cwrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading…</div>`;
+    // Teaser preview (free tier): blurred under the unlock card, and S&D is
+    // Pro server-side now — skip the fetch, it would just 403.
+    if (params.preview) return;
     fetchSnd(commodity).then((data) => {
       if (sig?.aborted || sndState.commodity !== commodity) return;
       paint(data);

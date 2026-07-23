@@ -175,6 +175,22 @@ def _org_out(row):
             "plan": row["org_plan"], "seatLimit": row["org_seat_limit"]}
 
 
+def require_pro(authorization: str = Header(default=None)):
+    """FastAPI dependency gating the Pro data routes (COT / S&D / curve) —
+    the server-side counterpart of the frontend's proGate, because a client-only
+    paywall is just a suggestion. Resolves the session exactly like the account
+    endpoints (same 401 shapes from _bearer/_user_for_token), then checks the
+    EFFECTIVE tier so desk/enterprise org members qualify. Returns the user row
+    for handlers that want it. Alerts keep their own composition of the same
+    parts (feature-specific 403 copy)."""
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        row = _user_for_token(conn, token)
+    if _effective_tier(row) != "pro":
+        raise HTTPException(403, "pro required")
+    return row
+
+
 @router.post("/signup", status_code=201)
 def signup(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
     _rate_limit(request)

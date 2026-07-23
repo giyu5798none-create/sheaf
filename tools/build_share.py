@@ -11,12 +11,18 @@ import os, re, sys, json
 ROOT = "/Users/alex/Desktop/Workshop/grainflow/frontend"
 OUT = sys.argv[1]
 SNAPSHOT = "--snapshot" in sys.argv[2:]  # embed REAL data from the running backend
+# COT/S&D/curve are Pro-gated server-side (A1) — a full snapshot needs a Pro
+# session's bearer. Without one, those paths 401 and get skipped (the build
+# still works, radar factors just read "Pro feature" in the bundle).
+TOKEN = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--token=")),
+             os.environ.get("SHEAF_SNAPSHOT_TOKEN"))
 
 
-def fetch_snapshot(api="http://127.0.0.1:8000"):
+def fetch_snapshot(api="http://127.0.0.1:8000", token=None):
     """Fetch REAL API responses from the running backend and return
     {path: parsed_json} keyed EXACTLY on the paths the frontend's getJSON()
-    requests, plus an export timestamp. PUBLIC data only — never .env/secrets."""
+    requests, plus an export timestamp. PUBLIC data only — never .env/secrets
+    (the bearer authenticates the fetch; it is never written to the bundle)."""
     import urllib.request, datetime
     roots = ["ZC", "ZW", "KE", "ZS", "ZM", "ZL", "ZO", "ZR"]
     commodities = ["corn", "wheat", "soybeans"]
@@ -24,7 +30,10 @@ def fetch_snapshot(api="http://127.0.0.1:8000"):
 
     def add(path):
         try:
-            with urllib.request.urlopen(api + path, timeout=15) as r:
+            req = urllib.request.Request(api + path)
+            if token:
+                req.add_header("Authorization", "Bearer " + token)
+            with urllib.request.urlopen(req, timeout=15) as r:
                 snap[path] = json.load(r)
         except Exception as e:
             print(f"  snapshot skip {path}: {e}")
@@ -138,7 +147,7 @@ html = html.replace('  <link rel="stylesheet" href="./styles/app.css" />\n',
 # single-file HTML shows REAL frozen data with no backend (window.__SHEAF_SNAPSHOT).
 snapshot_script = ""
 if SNAPSHOT:
-    snap, ts = fetch_snapshot()
+    snap, ts = fetch_snapshot(token=TOKEN)
     snapshot_script = (
         "  <script>window.__SHEAF_SNAPSHOT=" + json.dumps(snap, separators=(",", ":"))
         + ";window.__SHEAF_SNAPSHOT_AT=" + json.dumps(ts) + ";</script>\n"

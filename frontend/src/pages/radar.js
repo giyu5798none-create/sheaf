@@ -103,7 +103,7 @@ function focusHtml(read) {
     <div class="rad-detail-grid">
       <section class="rad-viz" aria-label="Managed-money net position history">
         <span class="rad-viz-title">Managed money — net position${hasSeries ? ` <span class="rad-viz-sub">${read.series.length} weekly reports</span>` : ""}</span>
-        ${hasSeries ? sparkline(read.series.map((s) => s.mmNet), { width: 320, height: 70, zeroLine: true }) : `<p class="rad-viz-empty">${read.offline ? "Needs the live backend." : "No CFTC series on file for this root."}</p>`}
+        ${hasSeries ? sparkline(read.series.map((s) => s.mmNet), { width: 320, height: 70, zeroLine: true }) : `<p class="rad-viz-empty">${read.offline ? "Needs the live backend." : read.seriesGated ? "Pro feature." : "No CFTC series on file for this root."}</p>`}
       </section>
       <section class="rad-viz" aria-label="Price history">
         <span class="rad-viz-title">Price · ${liveSymbols.has(read.root) ? "delayed" : "simulated"} <span class="rad-viz-sub">~3 months</span></span>

@@ -64,6 +64,14 @@ export function authedCall(path, { method = "GET", body } = {}) {
   return call(path, { method, body, token: state.token });
 }
 
+// Raw bearer for the shared data-fetch path (live.js getJSON): the COT/S&D/
+// curve routes are Pro-gated server-side, so data fetches must carry the
+// session. Live sessions only — the "demo" placeholder token must never be
+// sent to a real backend (it would just 401).
+export function authToken() {
+  return state.token && !state.demo ? state.token : null;
+}
+
 /* ---------- writes ---------- */
 
 function demoSession(email) {

@@ -1,12 +1,17 @@
 """HTTP API surface. Small and honest: every payload carries source + mode so
 the frontend can label data (LIVE/DELAYED/SIM) truthfully. Reads only from
-SQLite — ingestion happens in the scheduler / refresh endpoint."""
+SQLite — ingestion happens in the scheduler / refresh endpoint.
+
+Tiers: quotes/bars/news/regions/meta/health are the free surface; COT, S&D and
+curve are Pro, enforced HERE via require_pro (the frontend gate is UX, not
+authorization)."""
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import config, db
+from ..auth import require_pro
 from ..symbols import YAHOO, LIVE_SYMBOLS
 from ..regions import REGIONS
 from ..ingestion.connectors.cftc_cot import MARKETS as COT_MARKETS
@@ -154,9 +159,9 @@ def news(limit: int = 30):
              "fetchedAt": r["fetched_at"]} for r in rows]
 
 
-@router.get("/cot")
+@router.get("/cot", dependencies=[Depends(require_pro)])
 def cot_latest():
-    """Latest CFTC weekly positioning row per grain root. Roots that have not
+    """Pro. Latest CFTC weekly positioning row per grain root. Roots that have not
     printed a recent report (small markets drop below the CFTC reporting
     threshold — oats does) surface their newest available week honestly."""
     with db.connect() as conn:
@@ -171,9 +176,9 @@ def cot_latest():
             for root in COT_MARKETS for r in [rows.get(root)] if r]
 
 
-@router.get("/cot/{root}")
+@router.get("/cot/{root}", dependencies=[Depends(require_pro)])
 def cot_series(root: str):
-    """~3y of weekly managed-money positioning for one grain root, oldest
+    """Pro. ~3y of weekly managed-money positioning for one grain root, oldest
     first — feeds the net-position-vs-price chart."""
     root = root.upper()
     if root not in COT_MARKETS:
@@ -193,9 +198,9 @@ def cot_series(root: str):
     }
 
 
-@router.get("/snd/{commodity}")
+@router.get("/snd/{commodity}", dependencies=[Depends(require_pro)])
 def snd(commodity: str):
-    """USDA FAS PSD balance sheet for one commodity, keyed by market year.
+    """Pro. USDA FAS PSD balance sheet for one commodity, keyed by market year.
     World attributes are plain ('Production'); US ones are prefixed ('US
     Production') — psd_data has no country dimension. Empty 'years' just means
     the psd source has not run (no FAS_API_KEY or first fetch pending)."""
@@ -219,9 +224,9 @@ def snd(commodity: str):
     }
 
 
-@router.get("/curve/{root}")
+@router.get("/curve/{root}", dependencies=[Depends(require_pro)])
 def curve(root: str):
-    """Listed-month chain for one grain root, expiry order — the carry/
+    """Pro. Listed-month chain for one grain root, expiry order — the carry/
     inversion panel. Same delayed unofficial Yahoo feed as the quotes board."""
     root = root.upper()
     if root not in CURVE_CYCLES:
