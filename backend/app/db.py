@@ -49,6 +49,11 @@ def _migrate(conn):
         conn.execute("ALTER TABLE users ADD COLUMN trial_started_at TEXT")
     if "trial_ends_at" not in u:
         conn.execute("ALTER TABLE users ADD COLUMN trial_ends_at TEXT")
+    if "pw_iters" not in u:
+        # C4: per-row PBKDF2 cost. Every pre-C4 hash was made at 100k, so the
+        # backfill default records the truth; login re-hashes below-current
+        # rows the next time it verifies their password.
+        conn.execute("ALTER TABLE users ADD COLUMN pw_iters INTEGER NOT NULL DEFAULT 100000")
     s = cols("sessions")
     if "user_agent" not in s:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_agent TEXT")

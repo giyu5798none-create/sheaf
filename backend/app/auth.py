@@ -37,7 +37,11 @@ router = APIRouter(prefix="/api/auth")
 # (uvicorn's own loggers keep their handlers; they don't propagate to root).
 log = logging.getLogger("grainflow.auth")
 
-_PBKDF2_ITERS = 100_000
+# C4: OWASP-recommended PBKDF2-SHA256 cost. Each row remembers the cost its
+# hash was made at (users.pw_iters); login transparently re-hashes any row
+# below current, so bumping this constant upgrades accounts one login at a
+# time — no resets, no forced action.
+_PBKDF2_ITERS = 600_000
 _SESSION_DAYS = 30
 _TRIAL_DAYS = 14
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -95,8 +99,8 @@ class AccountDelete(BaseModel):
     password: str
 
 
-def _hash_pw(password, salt):
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERS)
+def _hash_pw(password, salt, iters):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
 
 
 def _now():
@@ -121,7 +125,11 @@ def _sid(token_hash):
 
 
 def _check_password(row, password):
-    return hmac.compare_digest(bytes(row["pw_hash"]), _hash_pw(password, bytes(row["salt"])))
+    # Verify at the cost THIS row was hashed with (pw_iters), not the current
+    # constant — legacy rows stay verifiable until a login upgrades them.
+    return hmac.compare_digest(
+        bytes(row["pw_hash"]),
+        _hash_pw(password, bytes(row["salt"]), row["pw_iters"]))
 
 
 def _new_session(conn, user_id, user_agent=None):
@@ -272,12 +280,13 @@ def signup(creds: Credentials, request: Request, user_agent: str = Header(defaul
     if len(creds.password) < 8:
         raise HTTPException(422, "password must be at least 8 characters")
     salt = secrets.token_bytes(16)
-    pw_hash = _hash_pw(creds.password, salt)
+    pw_hash = _hash_pw(creds.password, salt, _PBKDF2_ITERS)
     with db.connect() as conn:
         try:
             cur = conn.execute(
-                "INSERT INTO users (email, pw_hash, salt, tier, created_at) VALUES (?, ?, ?, 'free', ?)",
-                (email, pw_hash, salt, _now().isoformat(timespec="seconds")),
+                "INSERT INTO users (email, pw_hash, salt, pw_iters, tier, created_at) "
+                "VALUES (?, ?, ?, ?, 'free', ?)",
+                (email, pw_hash, salt, _PBKDF2_ITERS, _now().isoformat(timespec="seconds")),
             )
         except sqlite3.IntegrityError:
             # Uniform copy on purpose: "email already registered" told anyone
@@ -297,13 +306,23 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
     email = creds.email.strip().lower()
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT id, pw_hash, salt FROM users WHERE email = ?",
+            "SELECT id, pw_hash, salt, pw_iters FROM users WHERE email = ?",
             (email,)
         ).fetchone()
         # Same 401 for unknown email and bad password — no account enumeration.
         if not row or not _check_password(row, creds.password):
             log.info("failed login for %s from %s", _mask_email(email), _client_ip(request))
             raise HTTPException(401, "invalid credentials")
+        if row["pw_iters"] < _PBKDF2_ITERS:
+            # C4 transparent upgrade: this is the one moment we hold the
+            # just-verified plaintext, so re-hash it at the current cost
+            # (fresh salt too). Commits together with the session below;
+            # strictly `<` so a lowered constant never weakens a stored hash.
+            salt = secrets.token_bytes(16)
+            conn.execute(
+                "UPDATE users SET pw_hash = ?, salt = ?, pw_iters = ? WHERE id = ?",
+                (_hash_pw(creds.password, salt, _PBKDF2_ITERS), salt,
+                 _PBKDF2_ITERS, row["id"]))
         token = _new_session(conn, row["id"], user_agent)
         # Build client state directly (never round-trips /me) from the shared
         # resolver — login agrees with /me about tier/org by construction
@@ -401,12 +420,14 @@ def change_password(body: PasswordChange, authorization: str = Header(default=No
         raise HTTPException(422, "password must be at least 8 characters")
     with db.connect() as conn:
         row = _user_for_token(conn, token)
-        cred = conn.execute("SELECT pw_hash, salt FROM users WHERE id = ?", (row["id"],)).fetchone()
+        cred = conn.execute("SELECT pw_hash, salt, pw_iters FROM users WHERE id = ?",
+                            (row["id"],)).fetchone()
         if not _check_password(cred, body.current_password):
             raise HTTPException(403, "current password is incorrect")
         salt = secrets.token_bytes(16)
-        conn.execute("UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?",
-                     (_hash_pw(body.new_password, salt), salt, row["id"]))
+        conn.execute("UPDATE users SET pw_hash = ?, salt = ?, pw_iters = ? WHERE id = ?",
+                     (_hash_pw(body.new_password, salt, _PBKDF2_ITERS), salt,
+                      _PBKDF2_ITERS, row["id"]))
         # Standard hygiene: revoke every OTHER session, keep this one alive so
         # the user isn't logged out mid-flow.
         cur = conn.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
@@ -473,7 +494,8 @@ def delete_account(body: AccountDelete, authorization: str = Header(default=None
     token = _bearer(authorization)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
-        cred = conn.execute("SELECT pw_hash, salt FROM users WHERE id = ?", (row["id"],)).fetchone()
+        cred = conn.execute("SELECT pw_hash, salt, pw_iters FROM users WHERE id = ?",
+                            (row["id"],)).fetchone()
         if not _check_password(cred, body.password):
             raise HTTPException(403, "password is incorrect")
         # Org membership first (before the alerts/sessions/user deletes). An owner

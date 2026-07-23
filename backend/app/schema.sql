@@ -81,13 +81,17 @@ CREATE TABLE IF NOT EXISTS report_calendar (  -- first-class per docs/data-sourc
 CREATE TABLE IF NOT EXISTS users (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   email      TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  pw_hash    BLOB NOT NULL,               -- pbkdf2_hmac('sha256', pw, salt, 100_000)
+  pw_hash    BLOB NOT NULL,               -- pbkdf2_hmac('sha256', pw, salt, pw_iters)
   salt       BLOB NOT NULL,               -- secrets.token_bytes(16), per-user
   tier       TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free','pro')),
   created_at TEXT NOT NULL,
   display_name TEXT,                      -- optional, ≤60 chars, NULL = show email
   trial_started_at TEXT,                  -- ISO UTC; non-NULL = the one free trial is spent
-  trial_ends_at    TEXT                   -- ISO UTC; past + tier='pro' ⇒ effective tier free
+  trial_ends_at    TEXT,                  -- ISO UTC; past + tier='pro' ⇒ effective tier free
+  pw_iters   INTEGER NOT NULL DEFAULT 100000 -- PBKDF2 cost THIS row's hash was made at (C4).
+                                          -- Writers always stamp it explicitly; the default
+                                          -- only backfills pre-C4 rows (all hashed at 100k).
+                                          -- Login re-hashes below-current rows transparently.
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

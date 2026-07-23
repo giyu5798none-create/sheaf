@@ -3,6 +3,73 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C4 — PBKDF2 600k + transparent rehash on login
+
+`_PBKDF2_ITERS` is now **600_000** (auth.py); every new hash — signup,
+password change, and the login-time upgrade below — is made at that cost.
+
+**Deviation from the prompt's premise:** the stored format does NOT encode
+its parameters. `users` keeps `pw_hash` (raw digest bytes) and `salt` as
+separate columns with the cost living only in the constant — same class of
+stale claim as C1's "no expiry" and A3's "likely none". So the upgrade path
+got the missing piece first: a **`users.pw_iters` column** (schema.sql +
+guarded `_migrate` ALTER, `NOT NULL DEFAULT 100000` — the default is the
+true cost of every pre-C4 row and exists only for that backfill; all
+writers stamp the column explicitly). `_check_password` verifies at the
+row's stored cost, so legacy rows stay verifiable until upgraded, and the
+next cost bump after this one is a one-line constant change.
+
+Rehash on login: after `_check_password` succeeds and the row's `pw_iters`
+is strictly below current, the just-verified password is re-hashed at
+600k with a **fresh salt** and the row updated — inside the same
+transaction as the session insert, so a failed login can never
+half-upgrade a row (db.connect commits only on clean exit). Strictly `<`
+means a hypothetically lowered constant would never weaken a stored hash.
+Comparison stays `hmac.compare_digest`.
+
+**Latency on this Mac** (M-series, venv Python 3.9, median of 5): one
+PBKDF2 verify = **27.6 ms at 100k → 163.2 ms at 600k** (+136 ms); end-to-end
+login 170 ms steady-state, 198 ms for the one-time upgrade login (100k
+verify + 600k rehash). Under the ~250 ms line, so 600k stands with margin.
+
+Verified live (migration dry-run on a DB copy first, then real): seeded a
+byte-faithful pre-C4 row (hash@100k, pw_iters=100000) → wrong password 401;
+correct login 200 and the row flips to 600000 with a rotated salt; login
+again 200 (single 600k verify); wrong password again 401 with a
+byte-identical body to the pre-upgrade 401 (uniform, non-enumerating).
+Fresh signup lands at 600000 from the start. PATCH /password stamps 600000
+and old credentials 401 after. DELETE /account exercised 3× in cleanup
+(its verify SELECT changed too). Zero test-account residue. The three
+pre-existing accounts sit at 100000 untouched until each next logs in —
+the transparent path, working as designed.
+
+Timing nuance, accepted: until an account's next login, a wrong-password
+attempt against it costs 100k vs 600k against an upgraded one — a timing
+oracle for "account predates C4", converging to nothing as logins happen.
+Also pre-existing and unchanged: unknown-email 401s short-circuit without
+hashing (response-body uniformity is the design guarantee, not timing).
+
+For D1: seed row at 100000 → login → assert 600000 + salt rotated → login
+again OK; signup row asserts 600000; wrong-password 401 body equality
+pre/post upgrade; change-password stamps 600000.
+
+The prompt's literal VERIFY block was then re-run as written from the clean
+committed state (tree at the C4 commit, backend restarted on it): the
+"existing account (created pre-change)" is a seeded row byte-identical to a
+pre-C4 signup — pbkdf2@100k + pw_iters backfilled 100000 — since the two
+other pre-change accounts' passwords aren't on this machine and the third
+is the owner's real login; the login path sees only row state, so the
+simulation is exact. It logs in fine (200) → the row shows 600000 (in the
+pw_iters column — this schema's version of "encoded params") → logs in
+fine again (200). A new signup's row reads 600000 from the start. Wrong
+password returns 401 `{"detail":"invalid credentials"}` — byte-identical
+to the unknown-email 401, so the non-enumeration guarantee survived the
+per-row cost change. pytest: no suite exists yet (D1 creates it; this
+entry's D1 list is the C4 coverage to add). Both verify accounts deleted
+through the API; zero residue.
+
+Backend-only — no frontend module changed, no bundle regen.
+
 ## 2026-07-23 · C3 — CSP + security headers on the frontend server
 
 `frontend/serve.py` now sends three headers on every response (error pages
