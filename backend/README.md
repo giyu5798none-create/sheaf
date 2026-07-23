@@ -64,6 +64,14 @@ is spoofable behind a reverse proxy. Either way, repeat triggers of the same
 source inside 60s get a 429 (per-source cooldown, read from `ingest_log`, so
 scheduler runs count too — it protects the upstream feeds, not the server).
 
+The frontend server (`frontend/serve.py`) sends the app's security headers:
+Content-Security-Policy (`script-src 'self'` is the XSS→token-theft
+backstop), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+Any deploy that serves the frontend another way (nginx, Caddy, a PaaS) must
+replicate those headers — the exact policy and the reasoning live at the top
+of serve.py — and set `GRAINFLOW_API` in the frontend server's environment so
+the CSP `connect-src` matches the real backend origin.
+
 ## Layout
 
 - `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler)

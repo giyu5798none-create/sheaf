@@ -3,6 +3,95 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · C3 — CSP + security headers on the frontend server
+
+`frontend/serve.py` now sends three headers on every response (error pages
+and directory listings included, since `end_headers` is the single funnel):
+`Content-Security-Policy`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`.
+
+The pre-change audit (inline handlers, `javascript:` URLs, eval/`new
+Function`, inline `<script>`/`<style>`, data:/blob: loads, CSS `url()`,
+workers/sockets, every fetch site) found the codebase already CSP-clean —
+zero inline script in any form — and exactly two things the review's draft
+policy would have broken, so the shipped policy differs from the draft in
+two places:
+
+- **Google Fonts** (the only external origins in the app): `style-src`
+  gains `https://fonts.googleapis.com`, and a `font-src 'self'
+  https://fonts.gstatic.com` directive is added.
+- **Chart PNG export**: contract.js rasterizes the SVG by loading a
+  serialized Blob into an `<img>` — a `blob:` image load — so `img-src`
+  gains `blob:`. (The download anchor itself is not a CSP-governed load.)
+
+`style-src` keeps `'unsafe-inline'` as the review specified: the no-build UI
+sets `style=` attributes in template strings, nonces need a build step and
+don't cover style attributes anyway — reasoning documented in serve.py's
+header comment.
+
+Configurability: `GRAINFLOW_API=<url>` in the server's environment feeds
+`connect-src` (name matches the app's `window.GRAINFLOW_API` convention);
+the value is reduced to its origin, default is both loopback spellings of
+the dev backend. One deploy footgun documented in the comment: a deployed
+copy must set `window.GRAINFLOW_API` from a small self-hosted .js file, NOT
+an inline `<script>` — this CSP (correctly) blocks inline script. Deploy
+note added to backend/README.md: any nginx/Caddy/PaaS serving the frontend
+must replicate the headers verbatim.
+
+Verified live (throwaway account, created and deleted through the UI/API):
+zero CSP violations and a zero-length errwatch summary across boot, gate
+animation, signup via the auth modal (dotmatrix canvas), a hard reload with
+a restored session, and all eight routes; live data flowing (badge MIXED ·
+48 LIVE / 4 SIM); PNG export proven to rasterize under the policy (toBlob
+instrumented — it only fires after the blob: `<img>` loads); upgrade dialog
+opens from the screener teaser. `GRAINFLOW_API=https://api.sheaf.example/v1`
+on a throwaway port emitted `connect-src 'self' https://api.sheaf.example`.
+
+Canaries (all removed after): the review's inline `<script>alert(1)</script>`
+in index.html → did not execute, app booted around it, violation report
+`script-src-elem · inline · line 76` captured. Nuance on the review's "add
+it to a page template string": innerHTML-inserted `<script>` is inert per
+the HTML5 parser regardless of CSP, so the meaningful template-string
+canaries are the shapes a missed esc() actually enables — an
+`onerror=` handler attribute and a `javascript:` href injected via
+innerHTML. Both blocked (`script-src-attr` / `script-src-elem` violations),
+neither executed. That is the token-exfiltration path this prompt exists to
+close, demonstrated dead.
+
+Verification instrument worth keeping: the pane's console reader shows
+neither CSP reports nor parse-time errors — `new
+ReportingObserver(cb, { types: ["csp-violation"], buffered: true })`
+retrieves violations after the fact (buffered replays pre-attach reports);
+a `securitypolicyviolation` document listener catches runtime ones.
+
+No frontend module changed (index.html canary was net-zero), so no bundle
+regen; the file:// share build has no server and is out of CSP scope by
+construction.
+
+The prompt's literal VERIFY block was then re-run as written from the clean
+committed state: fresh logged-out hard reload with violation capture armed
+from navigation (buffered ReportingObserver + a securitypolicyviolation
+listener — the DevTools-console equivalent) → zero reports, zero errwatch
+errors; gate animation shows and exits; signup through the auth modal
+(fresh throwaway); all FOURTEEN routes render (home/dashboard, markets,
+contract, screener, positioning, snd, radar, news, weather, tools, myspace,
+account, org, upgrade) at zero violations/errors; live data flowing (badge
+MIXED · 48 LIVE / 4 SIM with no STALE flag — the badge itself screams past
+15 min by design); candle chart = 65 rects in the .chart svg, PNG export
+rasterized (instrumented toBlob fired). The inline
+`<script>window.__tpl_canary=1; alert(1)</script>` went into an actual page
+template string this time (news.js page-head innerHTML): the tag lands in
+the DOM, NOTHING executes (no alert, flag never set), page renders around
+it — but as predicted above, no CSP report fires for this shape, because
+the HTML5 fragment parser neutralizes innerHTML `<script>` before CSP is
+consulted. The report-producing shapes were re-proven in the same run: an
+innerHTML `onerror=` handler → `script-src-attr` violations captured, not
+executed (and the parse-time index.html variant had already produced its
+`script-src-elem` report at build-time verify). Canary removed; tree
+net-zero; throwaway account deleted. One pane gotcha worth the note: ESM
+module caching means an edited page module needs a full reload to
+re-import — the first canary pass silently ran the OLD news.js.
+
 ## 2026-07-23 · C2 — Refresh endpoint: admin-token gate + per-source cooldown
 
 The gate: `ADMIN_TOKEN` in config.py (same empty-strips-to-None convention as
