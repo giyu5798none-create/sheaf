@@ -20,6 +20,7 @@
 
 import { isLoggedIn, tier, upgrade, trialUsed } from "./auth.js";
 import { openAuthModal } from "./authmodal.js";
+import { registerOverlay } from "./overlays.js";
 import { esc } from "./format.js";
 
 // The three actually-gated features, described once. blurb = one honest line;
@@ -243,14 +244,17 @@ export function openUpgradeDialog(featureKey) {
   document.body.appendChild(overlay);
   app?.setAttribute("inert", "");
   document.body.style.overflow = "hidden";
+  // Register with the router so navigation is a close path too (BUG-2).
+  const deregisterOverlay = registerOverlay(teardown);
 
   const primary = overlay.querySelector(".pw-primary");
   const errEl = overlay.querySelector(".pw-err");
 
   function teardown() {
-    if (!openCtrl) return;              // idempotent
+    if (!openCtrl) return;              // idempotent (registry may also call this)
     openCtrl.abort();
     openCtrl = null;
+    deregisterOverlay();
     overlay.remove();
     app?.removeAttribute("inert");
     document.body.style.overflow = "";

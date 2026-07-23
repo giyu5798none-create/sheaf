@@ -3,6 +3,73 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · B2 — Overlays tear down on navigation (blank-page bug)
+
+Mechanism confirmed by live repro first, not assumed. Ruled OUT the in-page
+teaser (`mountTeaser`): it inerts a CHILD of `#view` (`.pw-teaser-content`), and
+every page's `render()` overwrites `el.innerHTML`, so the teaser is wiped by the
+next route — navigating straight off a teaser page rendered fine. The real
+culprit is the two true modals: `openUpgradeDialog` (paywall.js) and the
+same-shaped `openAuthModal` (authmodal.js) set `.app[inert]` and append a
+fixed, full-screen overlay to `<body>`, and their teardown ran ONLY on their own
+close paths (Esc / backdrop / dismiss / unlock) — never on hash navigation. Repro
+as a free user: `#/positioning` teaser → click "Unlock with Pro" → modal opens
+(`.app` inert) → navigate to `#/contract/ZW`. The contract page DID render into
+`#view`, but the stale `.pw-overlay` (z-index 300, 72%-dark backdrop) still
+covered it AND `.app` was still `inert`, so the new page sat dimmed and
+non-interactive under a stranded "CFTC positioning desk" modal — on a shorter
+route the dark backdrop reads as "blank." Exactly the friend's diagnosis: stale
+inert on an ancestor of the outlet surviving navigation.
+
+Fix at the router's altitude, per the prompt. New `frontend/src/overlays.js`: a
+tiny registry — `registerOverlay(teardown)` returns a deregister fn;
+`closeAllOverlays()` invokes every open overlay's teardown (snapshot-iterated,
+try/caught, idempotent). `openUpgradeDialog` and `openAuthModal` now register
+their teardown on open and deregister inside it; `router.navigate()` calls
+`closeAllOverlays()` before rendering, so a hash change is a close path for
+every modal. `openAuthModal`'s teardown gained the same `if (!openCtrl) return`
+idempotency guard the paywall already had, so a registry-triggered close can't
+double-run. The teaser needs no entry (self-heals on re-render); the opening
+gate is deliberately NOT registered — it owns its own once-per-session lifecycle
+and focus trap, and its only navigation (VIEW MARKETS) already rides its own
+teardown.
+
+Belt-and-suspenders (the watchdog pattern gate.js documents): `clearStaleInert()`
+runs after every route render, walks the ancestors of `#view`, and if any is
+still `inert` — a leak that skipped the registry — clears `inert` / `aria-hidden`
+/ body-overflow and `console.warn`s. It bails while `.gate` is in the DOM so it
+never fights the opening gate (which legitimately inerts `.app`).
+
+a11y kept consistent: neither modal makes an aria-live announcement on its
+normal close, so closing-via-navigation needs none; `navigate()` focuses the
+`#view` outlet (`tabindex=-1`) after render, so a screen reader lands on the new
+page's heading — same as any route change. No regression.
+
+Sibling audit: exactly two overlays inert `.app` (upgrade dialog + auth modal) —
+both now registered. The alerts bell is an anchored `position:relative` dropdown,
+not an app-inert overlay (no participation in this bug). `gate.js` owns its inert
+lifecycle (watchdog bails on it). `live.js`'s body-appended node is the feed-down
+banner, not a modal.
+
+Verified in the served app as a free user, all five matrix cases + zero console
+errors (both the pane reader and a `window`-error/`unhandledrejection` hook — B1's
+lesson that listener-thrown errors dodge the pane console): (a) modal open on
+`#/positioning` → `#/contract/ZW` renders fully interactive, overlay + inert
+gone; (b) `#/tools` modal → sidebar-nav `#/markets` renders; (c) modal → Esc
+closes once and deregisters (the next navigation's `closeAllOverlays` finds
+nothing, no double-teardown); (d) modal → "Start free Pro trial" flips the
+account to Pro and re-renders the CURRENT route as the full Pro page (no teaser,
+no blank) — note the prompt's "#/upgrade renders" describes intent; the modal
+actually starts the trial in place, so the current route re-renders, which is the
+real (correct) behavior; (e) modal → navigate away → back to `#/positioning` →
+re-open works fresh (no stuck "already open" lock, because the nav-forced
+teardown reset `openCtrl`). Watchdog proven live, not just present: a simulated
+unregistered `.app[inert]` leak is cleared + warned on the next navigation, and
+with a `.gate` element present the watchdog correctly bails (inert preserved, no
+warn). Bundle regenerated — 44 modules (new `overlays.js` picked up), 0 leaked
+imports, boots clean offline, and the auth-modal teardown-on-navigation works
+inside the bundle too. QA throwaway account deleted (cascade-clean).
+
 ## 2026-07-23 · B1 — Ticker error storm: null guard + listener lifecycle
 
 Reproduced first: one synthetic `gf:tick` for an off-tape symbol (ZM) threw
