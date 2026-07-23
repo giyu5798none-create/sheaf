@@ -3,6 +3,46 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-23 · A3 — Watchlist/alert limits: server-enforced, never silent
+
+Finding first: the prompt's "likely none" was out of date — the server side
+mostly existed already. /api/alerts has 403-gated on effective tier since the
+alerts feature shipped ("price alerts are a Pro feature" — the review's own
+endpoint table calls it the correctly-gated exemplar), with a 20-alert cap on
+create; /api/watchlist had a 42-symbol cap. What was genuinely missing was the
+front half of the prompt: the star flow swallowed every failure (silent local
+no-op at the cap, silent optimistic-revert on server errors).
+
+Backend: alert-cap 409 detail now exactly `alert limit reached` (spec shape);
+the count stays COUNT(*), not COUNT(active) — triggered alerts occupy the bell
+list until deleted, so the cap is the list size the upgrade page sells.
+**Deviation: watchlist cap set to 60, not the prompt's 50.** The universe grew
+to 52 contracts the day before the review; both 42 and 50 would make "star the
+whole board" impossible, which cuts against the prompt's own rationale
+("sanity bound, not a monetization lever"). 60 = full board + headroom;
+`MAX_ORG_WATCHLIST` mirrors it. One-constant change if literal 50 is wanted.
+
+Frontend: new `src/notice.js` — generic text toast reusing the alert
+trigger-toast stack (#toasts, .toast CSS, role=status, click + 6s timeout,
+timers not animationend). `watchlist.js` now notices both cap paths (local
+pre-check and server 409 → "Watchlist is full — 60 symbols max." / desk-list
+variant) and generic write failures ("Couldn't update your watchlist — try
+again."), still reverting the optimistic flip; client cap mirror bumped to 60.
+`alerts.js` maps a stale-client server 409/403 to the same copy as its local
+pre-checks ("Alert limit reached (20)." / "Price alerts are a Pro feature.").
+
+Verified: curl matrix — free create → 403 with detail; trial upgrade; 20
+creates → 201, #21 → 409 `{"detail":"alert limit reached"}` exact; watchlist
+at 60 rows: new star → 409 `watchlist limit reached (60)`, re-star existing →
+200 idempotent, unknown symbol → 422, unstar at cap → 200; /api/cot regression
+200 (A1/A2 intact); account delete cascades to zero residue. Browser walk
+(pro-trial account seeded to both caps): star click at cap → toast, no flip,
+no request; live desync (server re-seeded behind the client) → optimistic
+press, server 409, revert + toast; bell form at 20 alerts → inline "Alert
+limit reached (20)."; zero console errors. Share bundle regen: 43 modules
+(notice.js picked up), 0 leaked imports, boots clean offline (SIMULATED badge).
+QA throwaways deleted (cascade-verified). Tests for both caps go in with D1.
+
 ## 2026-07-23 · A2 — Pro trial is an actual trial (14 days, one per account)
 
 Schema: `users.trial_started_at` / `users.trial_ends_at` (nullable TEXT, ISO

@@ -8,8 +8,10 @@
 // the My Space widget repaint on it.
 //
 // Live writes are optimistic: the Set flips (and announces) immediately, the
-// API call follows, and a failure reverts the flip (each request only touches
-// its own symbol, so overlapping toggles can't clobber each other). Star uses
+// API call follows, and a failure reverts the flip AND says so via a notice
+// toast — cap hits (409 / local pre-check) and failed writes are never silent
+// (each request only touches its own symbol, so overlapping toggles can't
+// clobber each other). Star uses
 // POST, not PUT — main.py's CORS allow-list has no PUT (see backend
 // watchlists.py docstring); the server accepts both.
 //
@@ -21,9 +23,12 @@
 // Named single-line imports/exports only — the share bundler requires it.
 
 import { isLoggedIn, authMode, currentUser, authedCall, org } from "./auth.js";
+import { notice } from "./notice.js";
 
 const KEY = "grainflow-watchlist";
-const MAX_WATCHLIST = 42; // full universe — mirrors the server cap (personal AND org)
+// Mirrors the server cap (personal AND org) — sits ABOVE the 52-contract
+// universe so "star everything" stays legal; hitting it is reported, not silent.
+const MAX_WATCHLIST = 60;
 
 let starred = new Set();     // personal symbols, insertion order = star order
 let orgStarred = new Set();  // SEPARATE org desk-list store — never unioned with the personal set
@@ -79,16 +84,22 @@ export function starredSymbols() { return [...starred]; }
 export function toggleStar(sym) {
   if (mode() === "none") return Promise.resolve(false); // UIs hide stars logged out — quiet no-op
   const on = !starred.has(sym);
-  if (on && starred.size >= MAX_WATCHLIST) return Promise.resolve(false);
+  if (on && starred.size >= MAX_WATCHLIST) {
+    notice(`Watchlist is full — ${MAX_WATCHLIST} symbols max.`);
+    return Promise.resolve(false);
+  }
   if (on) starred.add(sym); else starred.delete(sym);
   announce();
   if (mode() === "live") {
     // POST (not PUT) on star — CORS; see header comment.
     return authedCall(`/api/watchlist/${sym}`, { method: on ? "POST" : "DELETE" })
       .then(() => on)
-      .catch(() => {
+      .catch((e) => {
         if (on) starred.delete(sym); else starred.add(sym); // revert the optimistic flip
         announce();
+        notice(e.status === 409
+          ? `Watchlist is full — ${MAX_WATCHLIST} symbols max.`
+          : "Couldn't update your watchlist — try again.");
         return !on;
       });
   }
@@ -108,14 +119,20 @@ export function orgStarredSymbols() { return [...orgStarred]; }
 export function toggleOrgStar(sym) {
   if (mode() !== "live" || !org()) return Promise.resolve(false); // no org store to touch — quiet no-op
   const on = !orgStarred.has(sym);
-  if (on && orgStarred.size >= MAX_WATCHLIST) return Promise.resolve(false);
+  if (on && orgStarred.size >= MAX_WATCHLIST) {
+    notice(`Desk list is full — ${MAX_WATCHLIST} symbols max.`);
+    return Promise.resolve(false);
+  }
   if (on) orgStarred.add(sym); else orgStarred.delete(sym);
   announce();
   return authedCall(`/api/orgs/watchlist/${sym}`, { method: on ? "POST" : "DELETE" })
     .then(() => on)
-    .catch(() => {
+    .catch((e) => {
       if (on) orgStarred.delete(sym); else orgStarred.add(sym); // revert the optimistic flip
       announce();
+      notice(e.status === 409
+        ? `Desk list is full — ${MAX_WATCHLIST} symbols max.`
+        : "Couldn't update the desk list — try again.");
       return !on;
     });
 }

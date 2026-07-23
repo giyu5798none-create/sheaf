@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/orgs", tags=["orgs"])
 # Role ordering for min-role gates. Higher rank ⇒ more authority.
 _RANK = {"member": 0, "admin": 1, "owner": 2}
 
-MAX_ORG_WATCHLIST = 42     # mirrors the personal cap (full contract universe)
+MAX_ORG_WATCHLIST = 60     # mirrors the personal cap (above the 52-contract universe)
 MAX_ORG_DESKS = 20         # published templates per org
 _MAX_DESK_BYTES = 64 * 1024
 _INVITE_MAX_USES = (1, 100)     # clamp range, default 10

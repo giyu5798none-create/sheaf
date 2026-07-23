@@ -73,11 +73,13 @@ def create_alert(body: AlertCreate, authorization: str = Header(default=None)):
         raise HTTPException(422, "threshold must be a finite number")
     with db.connect() as conn:
         user = _auth(conn, authorization)
+        # COUNT(*) not COUNT(active): triggered alerts still occupy the bell
+        # list until deleted — the cap is the list size the upgrade page sells.
         n = conn.execute(
             "SELECT COUNT(*) FROM alerts WHERE user_id = ?", (user["id"],)
         ).fetchone()[0]
         if n >= MAX_ALERTS:
-            raise HTTPException(409, f"alert limit reached ({MAX_ALERTS})")
+            raise HTTPException(409, "alert limit reached")
         cur = conn.execute(
             "INSERT INTO alerts (user_id, symbol, op, threshold, active, created_at, triggered_at) "
             "VALUES (?, ?, ?, ?, 1, ?, NULL)",

@@ -156,7 +156,12 @@ export async function createAlert({ symbol, op, threshold }) {
   if (alerts.length >= MAX_ALERTS) throw new Error(`Alert limit reached (${MAX_ALERTS}).`);
   let row;
   if (mode() === "live") {
-    row = await authedCall("/api/alerts", { method: "POST", body: { symbol: c.symbol, op, threshold: t } });
+    row = await authedCall("/api/alerts", { method: "POST", body: { symbol: c.symbol, op, threshold: t } }).catch((e) => {
+      // Stale-client path: the server's verdict gets the same copy as the local pre-checks above.
+      if (e.status === 409) throw new Error(`Alert limit reached (${MAX_ALERTS}).`);
+      if (e.status === 403) throw new Error("Price alerts are a Pro feature.");
+      throw e;
+    });
   } else {
     row = { id: localId(), symbol: c.symbol, op, threshold: t, active: true, createdAt: new Date().toISOString(), triggeredAt: null };
   }

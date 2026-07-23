@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS org_invites (     -- link/code invites, surfaced in-U
   revoked    INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS org_watchlists (  -- shared desk watchlist (cap 42, mirrors watchlists)
+CREATE TABLE IF NOT EXISTS org_watchlists (  -- shared desk watchlist (cap mirrors api/watchlists.py MAX_WATCHLIST)
   org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   symbol     TEXT NOT NULL,                  -- validated against symbols.YAHOO keys
   added_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,

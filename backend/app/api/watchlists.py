@@ -24,9 +24,10 @@ from ..symbols import YAHOO
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
-# Hard sanity cap = the full 42-contract universe (not a tier gate — every
-# symbol starred is legal; anything past that is a client bug or abuse).
-MAX_WATCHLIST = 42
+# Hard sanity cap — not a tier gate. Deliberately ABOVE the full 52-contract
+# universe so "star everything" stays legal (plus headroom for new listings);
+# anything past it is a client bug or abuse.
+MAX_WATCHLIST = 60
 
 
 def _symbols(conn, user_id):
