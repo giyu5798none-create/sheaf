@@ -1,4 +1,4 @@
-# Grainflow backend
+# Sheaf backend
 
 FastAPI + SQLite service that ingests **real** market, weather, and agro-climate
 data and serves it to the frontend, which hydrates its fixtures in place. Built
@@ -48,8 +48,11 @@ the app the single owner of client-IP resolution.
 
 On this machine the venv + a serving mirror live in the session scratchpad
 (the Browser-pane launcher can't read `~/Desktop`); see `.claude/launch.json`
-config `grainflow-backend`. `GRAINFLOW_DB` defaults next to the app so the DB
-lands in whichever dir the app runs from.
+config `grainflow-backend`. `SHEAF_DB` defaults next to the app (`sheaf.db`,
+or an existing pre-rebrand `grainflow.db` — adopted with a rename suggestion
+logged at startup, never moved) so the DB lands in whichever dir the app runs
+from. The `GRAINFLOW_DB` / `GRAINFLOW_PORT` / `GRAINFLOW_CORS` spellings still
+work as deprecated fallbacks and warn once at startup; they retire 2026-10-23.
 
 ## Verify
 
@@ -61,7 +64,7 @@ curl "localhost:8000/api/bars/ZC?days=10"
 curl -X POST localhost:8000/api/refresh/weather   # manual ingest of one source (or /refresh/all)
 # with ADMIN_TOKEN set in .env the header is required (no header / wrong token → 403):
 curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" localhost:8000/api/refresh/weather
-sqlite3 grainflow.db "SELECT source,status,fetched_at FROM ingest_log ORDER BY id DESC LIMIT 10;"
+sqlite3 sheaf.db "SELECT source,status,fetched_at FROM ingest_log ORDER BY id DESC LIMIT 10;"
 ```
 
 `/api/refresh/{source}` is dev-open until `ADMIN_TOKEN` is set in `.env`:
@@ -86,7 +89,7 @@ Content-Security-Policy (`script-src 'self'` is the XSS→token-theft
 backstop), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 Any deploy that serves the frontend another way (nginx, Caddy, a PaaS) must
 replicate those headers — the exact policy and the reasoning live at the top
-of serve.py — and set `GRAINFLOW_API` in the frontend server's environment so
+of serve.py — and set `SHEAF_API` in the frontend server's environment so
 the CSP `connect-src` matches the real backend origin.
 
 ## Tests
@@ -101,7 +104,7 @@ Run from `backend/` (`python -m pytest` puts the cwd on `sys.path`, which the
 `app`/`scripts` imports need; `tests/conftest.py` also inserts it for safety).
 
 The harness (`tests/conftest.py`) gives every pytest session a fresh temp
-SQLite DB — it sets `GRAINFLOW_DB` *before* the first `app` import, which
+SQLite DB — it sets `SHEAF_DB` *before* the first `app` import, which
 wins over `.env` — and boots the app through its real lifespan (schema +
 migrations) with the ingestion scheduler disabled via `GF_DISABLE_SCHEDULER=1`
 (honored in `app/main.py`). No test touches the network: ingestion never

@@ -1,4 +1,4 @@
--- Grainflow backend store (SQLite). Bitemporal-lite: every row carries both
+-- Sheaf backend store (SQLite). Bitemporal-lite: every row carries both
 -- its observation date (what it describes) and fetched_at (when we learned it),
 -- so settlement corrections / forecast→obs transitions / NASS revisions upsert
 -- in place while ingest_log keeps the audit trail. Timescale migration later is

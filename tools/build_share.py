@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bundle the Grainflow vanilla-ESM SPA into ONE self-contained HTML file that
+"""Bundle the Sheaf vanilla-ESM SPA into ONE self-contained HTML file that
 works over file:// (double-click), for sending to someone. No Node/bundler on
 this machine, so we do a tiny CommonJS-style transform: each ES module becomes
 a lazily-evaluated factory keyed by its canonical path, imports become
@@ -8,7 +8,9 @@ touched — this only reads it."""
 
 import os, re, sys, json
 
-ROOT = "/Users/alex/Desktop/Workshop/grainflow/frontend"
+# tools/ -> repo root -> frontend/. Derived, not hardcoded: the checkout
+# directory is still named "grainflow" here but need not be anywhere else.
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
 OUT = sys.argv[1]
 SNAPSHOT = "--snapshot" in sys.argv[2:]  # embed REAL data from the running backend
 # COT/S&D/curve are Pro-gated server-side (A1) — a full snapshot needs a Pro

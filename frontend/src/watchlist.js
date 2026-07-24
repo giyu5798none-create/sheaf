@@ -24,8 +24,9 @@
 
 import { isLoggedIn, authMode, currentUser, authedCall, org } from "./auth.js";
 import { notice } from "./notice.js";
+import { migrateKey } from "./storage.js";
 
-const KEY = "grainflow-watchlist";
+const KEY = migrateKey(localStorage, "watchlist");
 // Mirrors the server cap (personal AND org) — sits ABOVE the 52-contract
 // universe so "star everything" stays legal; hitting it is reported, not silent.
 const MAX_WATCHLIST = 60;

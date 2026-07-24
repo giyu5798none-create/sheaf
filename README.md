@@ -4,8 +4,12 @@ A terminal for physical grain traders — futures prices, CFTC positioning, USDA
 balance sheets, weather anomalies, crop conditions, and news, synthesized into
 one desk. Delayed feeds, with everything that isn't real clearly labeled.
 
-> **Naming note:** the product is **Sheaf**; the codebase directory, paths, and
-> local storage keys are still `grainflow` (an internal rename is a later chore).
+> **Naming note (history):** the product is **Sheaf**, and so are its storage
+> keys, env vars, and database file. The codebase started life as *grainflow*,
+> which survives in the Python package (`backend/app`), this checkout's
+> directory name, and the deprecated `GRAINFLOW_*` env fallbacks — renaming the
+> package is import churn for no user-visible gain, so it stays. Pre-rebrand
+> browser storage and databases migrate themselves; the shims retire 2026-10-23.
 
 **The thesis.** Real-time exchange data isn't freely licensable, so the moat
 isn't speed — it's *analytical value that makes a ~10-minute delay irrelevant*:
@@ -36,7 +40,7 @@ No Node.js anywhere — the frontend is deliberately no-build.
 
 ```bash
 # Backend (Python 3.9+). The SQLite DB auto-creates on startup.
-cd grainflow/backend
+cd backend                       # from the repo root
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # --no-proxy-headers: the app resolves client IPs itself (TRUST_PROXY in
 # backend/.env) — uvicorn's default proxy-header handling trusts loopback
@@ -44,7 +48,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m uvicorn app.main:app --port 8000 --no-proxy-headers
 
 # Frontend (separate terminal)
-cd grainflow/frontend
+cd frontend                      # from the repo root
 python3 serve.py                 # → http://127.0.0.1:4173
 ```
 
@@ -84,7 +88,7 @@ pre-existing foreign hook).
 ## Repo layout
 
 ```
-grainflow/
+sheaf/
 ├── docs/
 │   ├── data-sources.md      # Every feed: access, cost, latency, licensing
 │   └── design.md            # Theme tokens, palette validation, conventions

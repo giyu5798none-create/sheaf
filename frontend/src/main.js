@@ -65,6 +65,9 @@ route("tools", proGate(tools, "tools"));
 
 /* ---------- Theme (single chrome theme; clean up the old toggle's key) ---------- */
 
+// Pre-rebrand key name on purpose: the toggle was deleted before the Sheaf
+// rename, so "sheaf-theme" never existed. REMOVE AFTER 2026-10-23 with the
+// storage.js shims.
 try { localStorage.removeItem("grainflow-theme"); } catch { /* file:// private mode */ }
 
 /* ---------- Scroll progress ---------- */

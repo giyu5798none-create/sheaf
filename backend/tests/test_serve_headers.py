@@ -26,16 +26,17 @@ def _free_port():
 
 @pytest.fixture()
 def serve_headers():
-    """Factory: boot serve.py (optionally with GRAINFLOW_API), fetch /,
-    return the response headers; guarantees teardown."""
+    """Factory: boot serve.py (optionally with the API-origin env var), fetch
+    /, return the response headers; guarantees teardown."""
     procs = []
 
-    def _boot(api_env=None):
+    def _boot(api_env=None, var="SHEAF_API"):
         port = _free_port()
         env = {**os.environ}
+        env.pop("SHEAF_API", None)
         env.pop("GRAINFLOW_API", None)
         if api_env:
-            env["GRAINFLOW_API"] = api_env
+            env[var] = api_env
         p = subprocess.Popen([sys.executable, str(SERVE), str(port)], env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(p)
@@ -69,8 +70,16 @@ def test_security_headers_present(serve_headers):
     assert h["Cache-Control"] == "no-store"
 
 
-def test_grainflow_api_env_reshapes_connect_src(serve_headers):
+def test_sheaf_api_env_reshapes_connect_src(serve_headers):
     csp = serve_headers(api_env="https://api.example.com")["Content-Security-Policy"]
     connect = next(d for d in csp.split("; ") if d.startswith("connect-src"))
     assert "https://api.example.com" in connect
     assert "127.0.0.1:8000" not in connect  # override replaces the dev default
+
+
+def test_legacy_grainflow_api_env_still_honored(serve_headers):
+    """E3 deprecated fallback — REMOVE this test with the shim (2026-10-23)."""
+    csp = serve_headers(api_env="https://old.example.com",
+                        var="GRAINFLOW_API")["Content-Security-Policy"]
+    connect = next(d for d in csp.split("; ") if d.startswith("connect-src"))
+    assert "https://old.example.com" in connect

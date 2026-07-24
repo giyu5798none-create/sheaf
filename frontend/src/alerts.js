@@ -15,8 +15,9 @@ import { contracts, bySymbol, liveSymbols } from "./data.js";
 import { isLoggedIn, tier, authMode, currentUser, authedCall } from "./auth.js";
 import { esc, formatPrice, arrowSvg } from "./format.js";
 import { dropdown } from "./topbar.js";
+import { migrateKey } from "./storage.js";
 
-const KEY = "grainflow-alerts";
+const KEY = migrateKey(localStorage, "alerts");
 const MAX_ALERTS = 20;
 const TOAST_MAX = 4;
 

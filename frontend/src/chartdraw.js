@@ -14,15 +14,17 @@
 //   • while a draw tool is active a full-pane capture rect turns pointer-events
 //     on to catch the create gesture.
 // Selection: click a drawing (or Tab to it) → Delete/Backspace removes it.
-// Per-symbol persistence to localStorage("grainflow-draw-<symbol>").
+// Per-symbol persistence to localStorage("sheaf-draw-<symbol>").
 // No animations anywhere → reduced-motion safe by construction.
 //
 // Named single-declaration export only — the share bundler requires it.
 
+import { migrateKey } from "./storage.js";
+
 const SVGNS = "http://www.w3.org/2000/svg";
 
 export function createDrawLayer(host, { symbol, getGeometry, formatValue, signal } = {}) {
-  const storeKey = `grainflow-draw-${symbol}`;
+  const storeKey = migrateKey(localStorage, `draw-${symbol}`);
   const fmt = typeof formatValue === "function" ? formatValue : (v) => v.toFixed(2);
   let drawings = load();
   let tool = "cursor";           // "cursor" | "trend" | "hline"

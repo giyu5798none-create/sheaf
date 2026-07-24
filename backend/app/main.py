@@ -1,4 +1,4 @@
-"""Grainflow backend entrypoint. FastAPI app with CORS for the dev frontend,
+"""Sheaf backend entrypoint. FastAPI app with CORS for the dev frontend,
 DB init on startup, and (from P2) the ingestion scheduler in the lifespan.
 
 Run: uvicorn app.main:app --port 8000 --no-proxy-headers --app-dir <backend dir>
@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# App loggers (grainflow.auth failed-login lines, etc.) need a root handler —
+# App loggers (sheaf.auth failed-login lines, etc.) need a root handler —
 # uvicorn configures only its OWN loggers (uvicorn / uvicorn.error /
 # uvicorn.access, propagate off), so without this, module-level .info() calls
 # would fall to logging's WARNING-only lastResort and vanish. basicConfig is a
@@ -30,13 +30,17 @@ from .auth import router as auth_router
 from .scheduler import start_scheduler, shutdown_scheduler
 
 
-log = logging.getLogger("grainflow.main")
+log = logging.getLogger("sheaf.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
     _seed_calendar_if_empty()
+    # Deferred env-resolution notes (deprecated var names, legacy DB filename):
+    # config.py runs before logging is configured, so it banks them for here.
+    for note in config.STARTUP_NOTES:
+        log.warning(note)
     if not config.ADMIN_TOKEN:
         log.warning("ADMIN_TOKEN unset — POST /api/refresh/{source} is dev-open "
                     "(loopback-only); set it in backend/.env before deploying behind a proxy")
@@ -65,7 +69,7 @@ def _seed_calendar_if_empty():
             )
 
 
-app = FastAPI(title="Grainflow API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Sheaf API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
@@ -82,4 +86,4 @@ app.include_router(orgs_router)
 
 @app.get("/")
 def root():
-    return {"service": "grainflow-api", "mode": config.FEED_MODE, "docs": "/docs"}
+    return {"service": "sheaf-api", "mode": config.FEED_MODE, "docs": "/docs"}

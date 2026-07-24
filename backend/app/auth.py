@@ -36,7 +36,7 @@ router = APIRouter(prefix="/api/auth")
 
 # main.py's logging.basicConfig gives app loggers a stdout handler at INFO
 # (uvicorn's own loggers keep their handlers; they don't propagate to root).
-log = logging.getLogger("grainflow.auth")
+log = logging.getLogger("sheaf.auth")
 
 # C4: OWASP-recommended PBKDF2-SHA256 cost. Each row remembers the cost its
 # hash was made at (users.pw_iters); login transparently re-hashes any row

@@ -10,8 +10,9 @@ import { pageSignal } from "../router.js";
 import { bySymbol, categories, microTicksOn } from "../data.js";
 import { authMode, authedCall, org } from "../auth.js";
 import { esc } from "../format.js";
+import { migrateKey } from "../storage.js";
 
-const KEY = "grainflow-myspace-v1";
+const KEY = migrateKey(localStorage, "myspace-v1");
 const DESK_PREF = "myspace.desk"; // /api/prefs key for the synced desk blob
 const SNAP = 8;
 const snap = (v) => Math.round(v / SNAP) * SNAP;

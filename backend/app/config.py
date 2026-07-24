@@ -11,10 +11,51 @@ from dotenv import load_dotenv
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(_BACKEND_DIR / ".env")
 
-# Default DB path: backend/../grainflow.db (i.e. inside grainflow/ or the mirror root)
-_DEFAULT_DB = str((_BACKEND_DIR.parent / "grainflow.db").resolve())
+# This module is imported before logging is configured (main.py calls
+# basicConfig on the way in), so anything worth saying about how the
+# environment resolved is collected here and emitted from the lifespan.
+STARTUP_NOTES = []
 
-DB_PATH = os.environ.get("GRAINFLOW_DB", _DEFAULT_DB)
+
+def _env(name, legacy=None, default="", env=None, notes=None):
+    """Read SHEAF_*, falling back to the pre-rebrand GRAINFLOW_* spelling.
+
+    REMOVE the legacy arm AFTER 2026-10-23 (~90 days from the 2026-07-25
+    rename; the frontend's matching shims live in frontend/src/storage.js).
+    """
+    env = os.environ if env is None else env
+    notes = STARTUP_NOTES if notes is None else notes
+    val = env.get(name, "").strip()
+    if val:
+        return val
+    if legacy:
+        val = env.get(legacy, "").strip()
+        if val:
+            notes.append(f"{legacy} is deprecated — rename it to {name} in backend/.env")
+            return val
+    return default
+
+
+def _default_db_path(directory, notes):
+    """Default DB location: backend/../sheaf.db.
+
+    Pre-rebrand installs have grainflow.db sitting there instead. When only
+    the legacy file exists we keep using it and SUGGEST the rename rather than
+    moving it — another process (a launch config, a backup job) may still
+    point at that exact path. REMOVE this fallback AFTER 2026-10-23.
+    """
+    current = directory / "sheaf.db"
+    legacy = directory / "grainflow.db"
+    if not current.exists() and legacy.exists():
+        notes.append(
+            f"using the pre-rebrand database at {legacy} — to adopt the new default, "
+            f"stop the backend and rename it to {current.name} (not moved automatically)"
+        )
+        return str(legacy.resolve())
+    return str(current.resolve())
+
+
+DB_PATH = _env("SHEAF_DB", "GRAINFLOW_DB") or _default_db_path(_BACKEND_DIR.parent, STARTUP_NOTES)
 NASS_API_KEY = os.environ.get("NASS_API_KEY", "").strip() or None
 FAS_API_KEY = os.environ.get("FAS_API_KEY", "").strip() or None
 
@@ -26,10 +67,10 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip() or None
 # auth logs). Default false = direct socket peer. See .env.example for both
 # failure modes; the spoofing trade-off is commented at auth._client_ip.
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
-PORT = int(os.environ.get("GRAINFLOW_PORT", "8000"))
+PORT = int(_env("SHEAF_PORT", "GRAINFLOW_PORT", "8000"))
 CORS_ORIGINS = [
-    o.strip() for o in os.environ.get(
-        "GRAINFLOW_CORS", "http://localhost:4173,http://127.0.0.1:4173"
+    o.strip() for o in _env(
+        "SHEAF_CORS", "GRAINFLOW_CORS", "http://localhost:4173,http://127.0.0.1:4173"
     ).split(",") if o.strip()
 ]
 

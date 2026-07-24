@@ -56,4 +56,4 @@ def test_regions_no_auth_stable_shape(client):
 
 def test_root_banner(client):
     r = client.get("/")
-    assert r.status_code == 200 and r.json()["service"] == "grainflow-api"
+    assert r.status_code == 200 and r.json()["service"] == "sheaf-api"

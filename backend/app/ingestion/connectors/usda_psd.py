@@ -25,7 +25,7 @@ import httpx
 from ... import config, db
 
 _BASE = "https://api.fas.usda.gov/api/psd"
-_UA = {"User-Agent": "Grainflow/0.1 (demo grain dashboard)", "Accept": "application/json"}
+_UA = {"User-Agent": "Sheaf/0.1 (demo grain dashboard)", "Accept": "application/json"}
 
 # Our simple names -> PSD commodity codes (standard FAS codes; hardcoded — the
 # lookup endpoints require the same key, so nothing keyless to discover them from).

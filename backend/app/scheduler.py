@@ -26,7 +26,7 @@ from .ingestion.connectors import (yahoo_futures, open_meteo, nasa_power, nass_q
                                    gdelt, cftc_cot, usda_psd, curve_chain)
 from .market_hours import cbot_open
 
-log = logging.getLogger("grainflow.scheduler")
+log = logging.getLogger("sheaf.scheduler")
 
 _scheduler = None
 

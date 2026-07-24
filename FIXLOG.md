@@ -3,6 +3,97 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · E3 — Product naming migration: grainflow → sheaf (storage-safe)
+
+The product has been Sheaf since the rebrand; the plumbing was still grainflow.
+Left alone, the first paying user's browser pins us to the old names forever:
+renaming a localStorage key after launch logs everyone out and drops their desk,
+watchlist and alerts. Doing it now costs one shim.
+
+**Every rename ships with a read-miss shim, so nothing is lost and nothing has
+to be coordinated.** New name absent + old name present ⇒ copy across, delete
+the old, carry on. All shims are dated **2026-10-23** (~90 days) in-comment.
+
+### Inventory (step 1)
+
+| Category | Before | After |
+| --- | --- | --- |
+| storage-key | `grainflow-session`, `-alerts`, `-watchlist`, `-myspace-v1` (localStorage) | `sheaf-*`, migrated at module init |
+| storage-key | `grainflow-gate-seen` (**sessionStorage**, not localStorage) | `sheaf-gate-seen`, same shim |
+| storage-key | `grainflow-draw-<sym>`, `grainflow-view-<sym>` (**dynamic prefixes**) | `sheaf-*`, migrated lazily per symbol |
+| storage-key | `grainflow-theme` | **unchanged on purpose** — a `removeItem` cleaning up the deleted theme toggle; `sheaf-theme` never existed |
+| env-global | `window.GRAINFLOW_API` (auth.js, live.js) | `window.SHEAF_API`, legacy as deprecated fallback |
+| env | `GRAINFLOW_DB` / `_PORT` / `_CORS` (config.py), `GRAINFLOW_API` (serve.py CSP `connect-src`) | `SHEAF_*`, legacy honored + warned once at startup |
+| filename | default DB `<root>/grainflow.db` | `<root>/sheaf.db`; an existing legacy file is adopted, never moved |
+| user-visible | FastAPI title `Grainflow API`; `GET /` → `service: grainflow-api`; outbound `User-Agent: Grainflow/0.1` (GDELT, FAS PSD, CFTC); loggers `grainflow.{main,auth,scheduler}` | Sheaf equivalents |
+| doc | README ×4, backend/README ×5, design.md, schema.sql, requirements.txt, favicon.svg, pytest.ini, .env.example, build_share.py | updated; README's naming note inverted into a history note |
+
+**The prompt's premise was light in two places** (a familiar pattern by now — 6th
+time): it named 2 storage keys, and there are **8** across two storage types,
+two of them *dynamic prefixes* that no fixed-key shim would have caught; and it
+named one env global, while `GRAINFLOW_DB/PORT/CORS` also existed — `GRAINFLOW_DB`
+is set in the real `backend/.env`, so renaming it without a fallback would have
+silently pointed a running install at an empty database.
+
+### What changed
+
+- **`frontend/src/storage.js` (new, 39 lines)** — `migrateKey(store, name)`:
+  read-miss copy, **copy before delete** so a quota failure can't lose the value,
+  try/catch for private mode. Zero imports, so it is cycle-safe anywhere (E1's
+  acyclic rule). Static keys call it at module init — before any read or write in
+  that module; per-symbol keys call it when the chart mounts, so only symbols the
+  user actually opens are touched.
+- **7 call sites** — auth.js, alerts.js, watchlist.js, gate.js, myspace.js,
+  chartdraw.js, contract.js. No other logic moved.
+- **`config.py`** — two pure, testable helpers: `_env(name, legacy, default)`
+  (SHEAF_* wins; legacy resolves *and* banks a rename suggestion) and
+  `_default_db_path(dir, notes)` (`sheaf.db`, else adopt an existing
+  `grainflow.db`). New `STARTUP_NOTES` list drains in main.py's lifespan —
+  config is imported *before* logging is configured, so a log call at import
+  time would vanish.
+- **The DB is never moved.** An explicit env path always wins untouched; the
+  filename fallback only applies to the default location, and only suggests.
+
+### Non-goals (explicit)
+
+The Python package `backend/app`, the checkout directory, the `gf:` event
+prefix and `GF_DISABLE_SCHEDULER` (the prompt calls `gf:` neutral — agreed),
+this file's own history, and the `grainflow-backend` launch.json entry all keep
+the old name: import churn and broken local tooling for zero user-visible gain.
+One data-side leftover is deliberate too — the legacy test account
+`alex@grainflow.local` keeps its address, because an email *is* a credential.
+
+### Verification
+
+- **Migration, live** — seeded a browser with the pre-change keys *only* (real
+  bearer, watchlist, desk, drawings, saved view, `grainflow-gate-seen`) and
+  reloaded: all four static keys became `sheaf-*` with **byte-identical
+  values**, legacy keys gone, the gate **stayed dismissed**, and the session came
+  back `authMode: "live"` — validated against the running backend, not merely
+  present. `grainflow-theme` cleaned up as before.
+- **Lazy keys** — `sheaf-view-ZC` migrated on opening ZC; `sheaf-draw-ZC` did
+  *not*, because `contract.js:258` mounts the draw layer for Pro only. Started a
+  real trial on the migrated session, reopened ZC: it migrated and **both saved
+  drawings rendered** (2 `.draw-item`, price tag `471'4`).
+- **Fresh install** — cleared storage: gate appeared, signup succeeded live,
+  only `sheaf-*` keys created, **zero `grainflow-*` keys ever written**.
+- **Backend** — restarted against the real `.env`: logs
+  `sheaf.main — GRAINFLOW_DB is deprecated — rename it to SHEAF_DB`, `GET /`
+  returns `sheaf-api`, `DB_PATH` unchanged (accounts intact). Filename fallback
+  exercised on a real temp filesystem: legacy adopted byte-identical, `sheaf.db`
+  not created, fresh dir → `sheaf.db`, both present → `sheaf.db`. `SHEAF_CORS`
+  proven by a live preflight from a new origin.
+- **Gates** — `check_frontend.py` clean (51 modules); pytest **84 passed**
+  (76 + 8 new: 7 in `tests/test_config_naming.py`, 1 legacy-`GRAINFLOW_API`
+  CSP test). Full 12-route walk, zero errors via `errwatch`. Share bundle
+  rebuilt: 51 modules / 657 KB / 0 leaked imports, boots, and **migrates legacy
+  keys inside the bundle too** (the path an older shared build would hit).
+
+One thing worth knowing, unrelated to this change: a persisted drawing with an
+unexpected shape throws in `chartdraw.js project()` (no `type` guard). Only
+reachable by hand-editing localStorage — found while seeding this test with a
+wrong-shaped fixture, left alone as out of scope.
+
 ## 2026-07-24 · E2 — Stop the news page destroying focus every 60 seconds
 
 The news page re-rendered itself once a minute — one `innerHTML` swap of the

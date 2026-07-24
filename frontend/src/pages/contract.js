@@ -9,6 +9,7 @@ import { tier, isLoggedIn, org } from "../auth.js";
 import { toggleStar, isOrgStarred, toggleOrgStar } from "../watchlist.js";
 import { starBtnHtml, syncStars } from "../components.js";
 import { proBadge, proLockCard, openUpgradeDialog } from "../paywall.js";
+import { migrateKey } from "../storage.js";
 
 const RANGES = [
   { key: "7D", days: 5 },
@@ -139,7 +140,7 @@ export function render(el, { symbol }) {
 
   // Saved view (Pro): per-symbol {range, SMA set, Bollinger, subgraph} restored
   // on return. Free users always get the default view — nothing persisted.
-  const viewKey = `grainflow-view-${c.symbol}`;
+  const viewKey = migrateKey(localStorage, `view-${c.symbol}`);
   const loadView = () => { if (!pro) return null; try { return JSON.parse(localStorage.getItem(viewKey) || "null"); } catch { return null; } };
   const saveView = () => { if (!pro) return; try { localStorage.setItem(viewKey, JSON.stringify({ days: curDays, sma: [...smaOn], bands: bandsOn, sub: subgraph })); } catch { /* private mode */ } };
 

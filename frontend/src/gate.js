@@ -13,8 +13,9 @@
 import { bySymbol } from "./data.js";
 import { esc, formatPrice } from "./format.js";
 import { mountGlobe } from "./globe.js";
+import { migrateKey } from "./storage.js";
 
-const GATE_KEY = "grainflow-gate-seen";
+const GATE_KEY = migrateKey(sessionStorage, "gate-seen");
 
 export function shouldShowGate() {
   try { return sessionStorage.getItem(GATE_KEY) !== "1"; } catch { return true; }

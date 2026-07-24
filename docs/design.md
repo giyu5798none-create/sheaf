@@ -67,7 +67,7 @@ brand, nav, quick-find, session chips ≥1360px; icon-only nav <900px.
 A free-form trader whiteboard: widgets drag anywhere (8px snap, overlap allowed,
 click brings to front), resize from the SE corner, duplicate/remove from the
 header, arrow-keys nudge a focused header. Layout persists to localStorage
-(`grainflow-myspace-v1`, debounced 250ms with a 1s max-wait + `pagehide` flush;
+(`sheaf-myspace-v1`, debounced 250ms with a 1s max-wait + `pagehide` flush;
 corrupt state falls back to the starter desk). First visit seeds a starter layout;
 "Reset desk" reseeds it. Widget registry in `src/widgets.js` wraps existing
 renderers only: price chart (any contract, 7D–1Y), quote board (exchange filter,

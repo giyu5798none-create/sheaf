@@ -1,4 +1,4 @@
-# Grainflow backend — pinned for macOS system Python 3.9.6.
+# Sheaf backend — pinned for macOS system Python 3.9.6.
 # httpx (not requests): system Python links LibreSSL, and urllib3 v2 refuses it.
 # uvicorn plain (no [standard]): avoids uvloop/httptools wheel risk on 3.9.
 # All requires_python verified >=3.8; pydantic-core cp39 arm64 wheel confirmed.

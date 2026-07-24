@@ -21,7 +21,7 @@ import httpx
 from ... import db
 
 _URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
-_HEADERS = {"User-Agent": "Grainflow/0.1 (demo grain dashboard)", "Accept": "application/json"}
+_HEADERS = {"User-Agent": "Sheaf/0.1 (demo grain dashboard)", "Accept": "application/json"}
 _WEEKS = 156  # ~3y of weekly reports for the positioning charts
 
 # Internal grain roots -> exact market_and_exchange_names values in the dataset

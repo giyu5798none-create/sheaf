@@ -3,7 +3,7 @@
 Isolation model
 ---------------
 One FRESH temp SQLite DB per pytest session (the prompt's granularity). The
-env seam already existed: config.py reads GRAINFLOW_DB at import time, and its
+env seam already existed: config.py reads SHEAF_DB at import time, and its
 load_dotenv(override=False) means values set BEFORE that import beat
 backend/.env — so this module pins the environment first and only then do
 fixtures import `app.*`. That ordering is the one hard rule of the harness;
@@ -49,7 +49,10 @@ sys.path.insert(0, str(BACKEND_DIR))  # `app` + `scripts` importable from any cw
 
 # ---- environment BEFORE any app import (config.py reads env at import) ----
 _TMP = tempfile.mkdtemp(prefix="sheaf-tests-")
-os.environ["GRAINFLOW_DB"] = str(Path(_TMP) / "test.db")
+os.environ["SHEAF_DB"] = str(Path(_TMP) / "test.db")
+# Neutralize the pre-rebrand spelling too: SHEAF_DB already wins, but an empty
+# value keeps a developer's backend/.env from re-adding the deprecation note.
+os.environ["GRAINFLOW_DB"] = ""
 os.environ["GF_DISABLE_SCHEDULER"] = "1"
 # Pin the toggles that change auth/admin behavior to their defaults, so a
 # developer's backend/.env (ADMIN_TOKEN, TRUST_PROXY, data keys) can't leak

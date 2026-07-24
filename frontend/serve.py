@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Zero-dependency static server for the Sheaf frontend.
 
-Usage: python3 serve.py [port]                                  (default 4173)
-       GRAINFLOW_API=https://api.example.com python3 serve.py   (deployed API)
+Usage: python3 serve.py [port]                              (default 4173)
+       SHEAF_API=https://api.example.com python3 serve.py   (deployed API)
 
 Security headers (review prompt C3)
 -----------------------------------
@@ -22,10 +22,10 @@ Policy notes — the minimum the audited app needs, no more:
 - img-src has blob: for the chart PNG export (SVG serialized to a Blob and
   loaded into an <img> for canvas rasterization — contract.js) and data: for
   inline-URI icons.
-- connect-src is 'self' plus the backend origin(s): set GRAINFLOW_API in the
-  environment (same convention the app reads as window.GRAINFLOW_API) so a
+- connect-src is 'self' plus the backend origin(s): set SHEAF_API in the
+  environment (same convention the app reads as window.SHEAF_API) so a
   deployed copy points at its real API without editing code. NOTE: the page
-  side of that pair must set window.GRAINFLOW_API from a small self-hosted
+  side of that pair must set window.SHEAF_API from a small self-hosted
   .js file loaded before src/main.js — an inline <script> is (deliberately)
   blocked by this CSP.
 
@@ -46,10 +46,12 @@ os.chdir(ROOT)
 def api_origins():
     """Backend origin(s) allowed by connect-src.
 
-    GRAINFLOW_API (full URL) overrides; default is the local dev backend
-    under either loopback spelling.
+    SHEAF_API (full URL) overrides; default is the local dev backend under
+    either loopback spelling. GRAINFLOW_API is the pre-rebrand spelling —
+    deprecated fallback, REMOVE AFTER 2026-10-23 (see src/storage.js).
     """
-    raw = os.environ.get("GRAINFLOW_API", "").strip()
+    raw = (os.environ.get("SHEAF_API", "").strip()
+           or os.environ.get("GRAINFLOW_API", "").strip())
     if not raw:
         return ["http://127.0.0.1:8000", "http://localhost:8000"]
     parts = urlsplit(raw if "//" in raw else "//" + raw, scheme="http")

@@ -31,7 +31,7 @@ _QUERY = ('(wheat OR corn OR soybeans OR barley OR canola OR rapeseed OR '
           '"grain exports" OR "grain harvest" OR "crop conditions" OR USDA) '
           '(crop OR harvest OR export OR futures OR prices OR acreage OR '
           'bushels OR tonnes) sourcelang:english')
-_HEADERS = {"User-Agent": "Grainflow/0.1 (demo grain dashboard)", "Accept": "application/json"}
+_HEADERS = {"User-Agent": "Sheaf/0.1 (demo grain dashboard)", "Accept": "application/json"}
 _MAX_PER_DOMAIN = 3      # per-batch cap so one wire service can't flood the feed
 _MAX_TITLE = 300
 _RETENTION_DAYS = 14
