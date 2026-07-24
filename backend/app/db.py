@@ -3,6 +3,7 @@ concurrent scheduler-write / API-read, row_factory for dict rows, generic
 upsert, and the ingest_log writer every connector uses. No ORM (scale is
 trivial and the schema is stable)."""
 import hashlib
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,6 +14,29 @@ from . import config
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# C7: sqlite parameters can only bind VALUES — the few helpers that splice
+# table/column NAMES into SQL validate them here first. KNOWN_TABLES mirrors
+# schema.sql's CREATE TABLE names; update the two together.
+KNOWN_TABLES = frozenset({
+    "agro_climate", "alerts", "climatology", "cot_reports", "crop_condition",
+    "curve_quotes", "futures_bars", "ingest_log", "latest_quotes",
+    "login_attempts", "news_items", "org_desks", "org_invites", "org_members",
+    "org_watchlists", "orgs", "psd_data", "report_calendar", "sessions",
+    "user_prefs", "users", "watchlists", "weather_daily",
+})
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _check_ident(name, table=False):
+    """ValueError unless `name` is a safe SQL identifier — and, for tables,
+    one schema.sql actually creates. Returns the name so calls can inline."""
+    if not isinstance(name, str) or not _IDENT_RE.fullmatch(name):
+        raise ValueError(f"unsafe SQL identifier: {name!r}")
+    if table and name not in KNOWN_TABLES:
+        raise ValueError(f"unknown table: {name!r}")
+    return name
 
 
 @contextmanager
@@ -41,7 +65,8 @@ def _migrate(conn):
     """Column adds for DBs created before this schema version. PRAGMA check
     makes each ALTER run exactly once; the schema.sql CREATEs cover fresh DBs."""
     def cols(table):
-        return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        return {r["name"] for r in
+                conn.execute(f"PRAGMA table_info({_check_ident(table, table=True)})")}
     u = cols("users")
     if "display_name" not in u:
         conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
@@ -71,10 +96,11 @@ def _migrate(conn):
 
 def upsert(conn, table, row, conflict_cols):
     """INSERT ... ON CONFLICT(<pk>) DO UPDATE for a dict row."""
-    cols = list(row.keys())
+    _check_ident(table, table=True)
+    cols = [_check_ident(c) for c in row.keys()]
     placeholders = ", ".join("?" for _ in cols)
     updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in conflict_cols)
-    conflict = ", ".join(conflict_cols)
+    conflict = ", ".join(_check_ident(c) for c in conflict_cols)
     sql = (f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) "
            f"ON CONFLICT({conflict}) DO UPDATE SET {updates}")
     conn.execute(sql, [row[c] for c in cols])

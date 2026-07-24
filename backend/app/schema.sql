@@ -3,6 +3,8 @@
 -- so settlement corrections / forecast→obs transitions / NASS revisions upsert
 -- in place while ingest_log keeps the audit trail. Timescale migration later is
 -- mechanical: the (entity, date) PKs already match hypertable shape.
+-- NOTE: table names here are mirrored in db.py KNOWN_TABLES (C7 identifier
+-- allowlist) — adding/renaming a table means updating both together.
 
 CREATE TABLE IF NOT EXISTS futures_bars (   -- canonical FuturesBar, EOD daily
   symbol     TEXT NOT NULL,                 -- internal: ZC, ZW, …

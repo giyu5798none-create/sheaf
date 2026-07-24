@@ -3,6 +3,67 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-24 · C7 — SQL identifier allowlist in the DB helpers
+
+Before: `db.upsert()` and `scheduler._table_empty()` spliced table/column
+names into SQL via f-strings — every caller passes internal constants
+today, but nothing enforced that. After: identifiers are validated at the
+splice point (values were, and remain, parameterized everywhere).
+
+`db.KNOWN_TABLES` = frozenset mirroring schema.sql's 23 `CREATE TABLE`
+names, with reciprocal keep-in-sync comments on BOTH files (the person
+adding a table edits schema.sql, so the reminder lives there too).
+`db._check_ident(name, table=False)` enforces `^[a-z_][a-z0-9_]*$` — the
+schema is all-lowercase, so uppercase is rejected as out-of-convention —
+plus allowlist membership when `table=True`; raises ValueError, returns
+the name so call sites can inline it. Guarded sites: `upsert()` (table +
+row columns + conflict columns), `_table_empty()`, and `_migrate`'s
+`cols()` PRAGMA helper — one more f-string site than the review cited,
+added after the review was written.
+
+**Step-3 sweep ran as an AST scan, not a grep** — a line-grep can't see
+multi-line `execute(` calls (most of this codebase's). Classifying the
+first argument of every `execute`/`executemany`/`executescript` under
+backend/ (app/ + scripts/) found six non-literal sites, all accounted for:
+
+| site | shape | verdict |
+|---|---|---|
+| db.py `upsert()` | f-string identifiers | guarded (this prompt) |
+| db.py `_migrate cols()` | f-string identifier | guarded (this prompt) |
+| scheduler.py `_table_empty()` | f-string identifier | guarded (this prompt) |
+| db.py `init_db()` | `executescript(variable)` | reads our own schema.sql from disk — not input |
+| auth.py activity touch | string concat | joins hardcoded fragments (`"last_seen = ?"`, `"expires_at = ?"`); values parameterized — OK |
+| curve_chain.py prune | f-string | interpolates only `?,?,?` placeholder marks; root + chain ride as parameters — OK |
+
+Every other execute call (70+) takes a plain string literal with `?`
+binds. **One VALUE interpolation found, outside sqlite:** cftc_cot.py
+splices market names into the Socrata SoQL `$where` as quoted string
+literals — SoQL travels as an HTTP query param and has no bind
+parameters, so quoting IS the mechanism. Names are internal constants
+with no quotes in them today; they now get the standard doubled-quote
+escape anyway (`''`, a no-op for current values). Re-verified live after
+the change: `POST /api/refresh/cot` → ok, 8/8 markets, 1155 weekly rows.
+
+Verified at build time: scripted guard matrix — injection-shaped table,
+regex-clean unknown table, bad column, bad conflict column, uppercase,
+non-string all raise ValueError; happy-path INSERT + ON CONFLICT UPDATE
+still land on a `:memory:` db; `KNOWN_TABLES` == schema.sql's CREATE
+TABLE set asserted programmatically (23/23); `_table_empty` works
+against the real DB and rejects unknown names.
+
+Literal VERIFY run (folded in by amend): fresh boot on this code at
+12:12:33Z — startup complete, zero errors in the log. The scheduler's
+recurring 5-min quotes job then fired on its own cadence at 12:17:31Z
+and 12:22:31Z (48 rows ok each), advancing /api/health's yahoo
+`last_ok` across three stamps (boot → +5 m → +10 m, age_s=9 at the last
+read) — source ages tick over; NASS ingested at startup (2 rows ok) and
+the post-escape COT refresh landed 1155 rows. Literal `python -c`
+one-liner calling `upsert` with table `'bogus_table'` raises
+`ValueError: unknown table: 'bogus_table'` — the guard fires on
+`upsert()`'s first line, before any SQL is assembled (exit 1). Step-3
+findings: the table above. Backend-only — no frontend change, no bundle
+regen.
+
 ## 2026-07-23 · C6 — Durable, proxy-aware login rate limiting
 
 Before: an in-process dict keyed on the direct client IP (10 attempts/min

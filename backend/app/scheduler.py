@@ -169,7 +169,9 @@ async def _sessions_job():
 
 def _table_empty(table):
     with db.connect() as conn:
-        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        return conn.execute(
+            f"SELECT COUNT(*) FROM {db._check_ident(table, table=True)}"
+        ).fetchone()[0] == 0
 
 
 async def _bootstrap_job():

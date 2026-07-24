@@ -55,7 +55,9 @@ def fetch(conn):
     Returns (status, detail, rows) for ingestion.base.run()."""
     since = datetime.now(timezone.utc) - timedelta(weeks=_WEEKS)
     since_ts = since.strftime("%Y-%m-%dT00:00:00.000")
-    names = ",".join(f"'{n}'" for n in MARKETS.values())
+    # SoQL string literals escape ' by doubling; today's MARKETS names carry
+    # none, but quoting-by-construction beats trusting the constant (C7).
+    names = ",".join("'" + n.replace("'", "''") + "'" for n in MARKETS.values())
     with httpx.Client(timeout=30.0) as client:
         r = client.get(_URL, params={
             "$select": ("market_and_exchange_names,report_date_as_yyyy_mm_dd,"
