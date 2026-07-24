@@ -1,0 +1,11 @@
+# Dev/test-only deps — runtime pins stay in requirements.txt (never duplicated
+# there; install both files for a dev machine). Same 3.9-first discipline.
+#
+# httpx is listed here because starlette's TestClient is built on it — it is
+# ALSO a runtime dep, so the pin below must match requirements.txt exactly
+# (one resolved version either way; the double listing just makes this file
+# self-sufficient for a tests-only install).
+# Verified: FastAPI 0.115 / starlette 0.41 TestClient needs nothing beyond
+# httpx + the runtime deps (anyio ships with starlette's tree already).
+pytest==8.3.5
+httpx==0.27.2

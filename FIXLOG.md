@@ -3,7 +3,77 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
-## 2026-07-24 · C7 — SQL identifier allowlist in the DB helpers
+## 2026-07-24 · D1 — Backend test suite bootstrapped (auth, tiers, gating)
+
+Zero tests → **76, all green in ~11.5s, fully offline.** New
+`backend/tests/` (pytest 8.3.5 via `requirements-dev.txt`; runtime pins
+untouched), `backend/pytest.ini`, README "Tests" section. One functional
+change: `app/main.py` lifespan honors `GF_DISABLE_SCHEDULER=1` (the seam the
+C2 entry anticipated) so tests never start ingestion.
+
+Harness (`tests/conftest.py`): fresh temp SQLite per session — the env seam
+already existed (`GRAINFLOW_DB` is read at config import, and
+`load_dotenv(override=False)` means pre-import env wins over `.env`), so the
+conftest pins env at module top *before* the first `app` import, then boots
+the real lifespan (schema + `_migrate` + calendar seed) through
+`TestClient`. `ADMIN_TOKEN`/`TRUST_PROXY`/data keys are pinned to defaults
+so a developer's `.env` can't shift test semantics; an isolation assert
+refuses to run if the DB seam ever misses. A `ForceClient` ASGI wrapper
+pins `scope["client"]` (starlette 0.41's TestClient hardcodes
+`testclient`) for the loopback dev-open refresh path and per-client
+throttle scopes. Personas: `free_user`, `pro_user` (real `/upgrade`
+trial), `org_pair` (owner+member desk org built entirely via API —
+create/invite/join). Hygiene: mutating tests build their own users;
+`make_user` refunds its signup-throttle spend; autouse wipe of
+`login_attempts` after each test; autouse `socket.getaddrinfo` tripwire
+fails any accidental external lookup loudly.
+
+The prompt's "freeze time / inject a now() seam" item resolved to **no code
+change**: every time rule (trial + session expiry, sliding refresh,
+throttle windows) resolves at READ time against DB-stored ISO stamps, so
+tests move time by UPDATE-ing stamps — deterministic without a clock seam
+(documented in the conftest docstring).
+
+Beyond the prompt's list, the suite absorbs every "add to D1" item the
+C-prompts banked: C1 (hash-at-rest, expired-session 401 **and the lazy
+purge actually committing** — the pre-C1 rollback bug now has a regression
+test — sliding refresh ≤1/day, daily sweep), C2 (dev-open loopback vs
+403, token mode 403/403/200, per-source cooldown 429, `all` refusing while
+any member hot — dispatch monkeypatched, no real ingestion), C4 (signup
+stamps 600k, seeded 100k row → login → rehash + salt rotation → login
+again, wrong-pw 401 byte-identical to unknown-email, pw-change stamps),
+C6 (seeded-row 429s = the durability proof, success clears identity scope
+but not client scope, 429 never recorded, byte-identical bodies across
+scopes, window rolls at 15min, purge sweep, `_client_ip` units both
+TRUST_PROXY states), C7 (`_check_ident` accept/reject matrix, `upsert`
+table+column validation, `KNOWN_TABLES` ↔ schema.sql parity made
+mechanical), C3 (serve.py subprocess: CSP/`nosniff`/`no-referrer`
+asserted, `GRAINFLOW_API` reshaping `connect-src`). A3's caps are tested
+at the API (20th alert ok/21st 409, delete frees a slot; watchlist 61st
+409 — rows seeded since the 60 cap deliberately clears the 52-symbol
+universe; org mirror). Tier matrix: 401 unauth / 403 free / 200 trial-pro
+/ 403 after forced expiry / one-trial-ever 409s / grandfathered pre-trial
+pro / org-derived pro incl. surviving personal-trial expiry. Public
+surface (health/quotes/news/meta/bars/regions) pinned 200-without-auth as
+the over-gating fence. Orgs: uniform-404 invite probes, seat-limit 409
+(with no invite use burned), single-use invite spend, owner-with-members
+account-delete 409.
+
+Count lands at 76 vs the prompt's ~25–35 aim — the overage IS the banked
+C-series checklists; each test is small and the suite stays ~12s (~30
+PBKDF2-600k hashes dominate).
+
+Verified: full run green ×2; **no-network proven three ways** — suite green
+with HTTP(S)_PROXY pointed at a dead port + NO_PROXY for loopback, the
+resolver tripwire active throughout, and the review's literal leg: **one
+full run with Wi-Fi hardware-off** (`networksetup -setairportpower en0
+off`, confirmed `Off` + 100% packet loss to 1.1.1.1 during the run) →
+**76 passed in 11.61s**, identical to the online runs. **Mutation
+probes** — gutting `require_pro` off `/api/cot` (4 tests fail), re-arming
+the spent trial (3 fail), raising MAX_ALERTS to 21 (1 fails), storing raw
+tokens at rest (5 fail) — all reverted, `git diff app/` back to the single
+main.py gate. Real DB spot-checked untouched after the suite (0 test
+users; 3 real accounts).
 
 Before: `db.upsert()` and `scheduler._table_empty()` spliced table/column
 names into SQL via f-strings — every caller passes internal constants

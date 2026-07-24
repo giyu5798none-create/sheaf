@@ -7,6 +7,7 @@ uvicorn's default proxy-header middleware trusts loopback peers' XFF and
 would rewrite request.client before the app sees it.)
 """
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -39,7 +40,14 @@ async def lifespan(app: FastAPI):
     if not config.ADMIN_TOKEN:
         log.warning("ADMIN_TOKEN unset — POST /api/refresh/{source} is dev-open "
                     "(loopback-only); set it in backend/.env before deploying behind a proxy")
-    start_scheduler()
+    # D1: the test suite must never fire ingestion jobs (network) — the whole
+    # scheduler is gated, not individual jobs, so a fresh test DB stays empty
+    # and deterministic. shutdown_scheduler() below is a safe no-op when the
+    # scheduler never started.
+    if os.environ.get("GF_DISABLE_SCHEDULER") == "1":
+        log.info("scheduler disabled (GF_DISABLE_SCHEDULER=1)")
+    else:
+        start_scheduler()
     try:
         yield
     finally:

@@ -89,9 +89,37 @@ replicate those headers — the exact policy and the reasoning live at the top
 of serve.py — and set `GRAINFLOW_API` in the frontend server's environment so
 the CSP `connect-src` matches the real backend origin.
 
+## Tests
+
+```bash
+cd backend
+.venv/bin/pip install -r requirements-dev.txt   # pytest (+ httpx, same pin as runtime)
+.venv/bin/python -m pytest -q                   # ~76 tests, ~12s, all offline
+```
+
+Run from `backend/` (`python -m pytest` puts the cwd on `sys.path`, which the
+`app`/`scripts` imports need; `tests/conftest.py` also inserts it for safety).
+
+The harness (`tests/conftest.py`) gives every pytest session a fresh temp
+SQLite DB — it sets `GRAINFLOW_DB` *before* the first `app` import, which
+wins over `.env` — and boots the app through its real lifespan (schema +
+migrations) with the ingestion scheduler disabled via `GF_DISABLE_SCHEDULER=1`
+(honored in `app/main.py`). No test touches the network: ingestion never
+runs, `/api/refresh` dispatch is monkeypatched where exercised, and a
+`socket.getaddrinfo` tripwire fails any accidental external lookup loudly.
+
+Coverage is the money-adjacent surface: auth + session lifecycle (C1 hashing/
+expiry/sliding refresh, C4 PBKDF2 cost + transparent rehash), tier resolution
+and server-side pro gating (A1) incl. trial mechanics (A2) and org-derived
+pro, server caps (A3), the durable credential throttle (C6), the refresh
+admin gate + cooldown (C2), SQL identifier guards (C7), the public free
+surface as a regression fence, and `frontend/serve.py`'s security headers
+(C3). Time-dependent rules are tested by rewriting the DB's ISO stamps, not
+by freezing the clock — every expiry in the app resolves at read time.
+
 ## Layout
 
-- `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler)
+- `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler; `GF_DISABLE_SCHEDULER=1` skips the scheduler for tests)
 - `app/api/routes.py` — `/api/health|quotes|bars|regions|news|meta|refresh`
 - `app/scheduler.py` — APScheduler jobs + `SOURCES` registry (also backs refresh)
 - `app/ingestion/connectors/` — one module per source; `yahoo_futures` is primary,
