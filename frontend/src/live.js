@@ -12,7 +12,8 @@
 //
 // Named imports/exports only — the share bundler (bundle.py) requires it.
 
-import { contracts, bySymbol, regions, liveSymbols, replaceDaily, dataMode, microTicksOn, news, repairQuote } from "./data.js";
+import { bySymbol, regions, liveSymbols, replaceDaily, dataMode, microTicksOn, news, repairQuote } from "./data.js";
+import { marketMode } from "./store.js";
 import { authToken } from "./auth.js";
 
 // window.GRAINFLOW_API is the pre-rebrand spelling — deprecated fallback,
@@ -33,6 +34,13 @@ let started = false;
 let lastQuotesAt = null;
 
 export function lastQuotesTime() { return lastQuotesAt; }
+
+// True when the live feed's newest print is older than the badge's STALE line.
+// Anything that would otherwise assert "~10 min" has to ask first: past this
+// threshold the delay is no longer ~10 minutes and saying so is a false claim.
+export function feedStale() {
+  return dataMode.market === "live" && lastQuotesAt != null && Date.now() - lastQuotesAt > STALE_MS;
+}
 
 // Exported for the Phase-4 page-scoped fetches (contract page's curve/COT
 // panels, positioning, S&D) so every caller shares the same API base +
@@ -155,11 +163,26 @@ function hydrateNews(rows) {
 
 /* ---------- badge ---------- */
 
+// Market provenance changes are otherwise SILENT: the fallback path clears
+// liveSymbols and flips dataMode without dispatching anything, and the sim tick
+// loop is session-gated, so a tick-driven label can keep claiming "delayed"
+// long after the feed died. Every setBadge() call site is a transition point,
+// so panels that name the mode can listen for gf:data {scope:"mode"} instead of
+// polling. (Markets already repaints its note on the as-of timer it owns.)
+let lastMode = null;
+function announceMode() {
+  const { state } = marketMode();
+  if (state === lastMode) return;
+  const first = lastMode === null; // boot paint — consumers render fresh anyway
+  lastMode = state;
+  if (!first) window.dispatchEvent(new CustomEvent("gf:data", { detail: { scope: "mode", state } }));
+}
+
 function setBadge() {
+  announceMode();
   const el = document.getElementById("data-badge");
   if (!el) return;
-  const liveCount = liveSymbols.size;
-  const total = contracts.length;
+  const { state, liveCount, simCount } = marketMode();
   const newsNote = dataMode.news === "live"
     ? " News: real GDELT headlines (no impact tags)."
     : " News: simulated.";
@@ -172,12 +195,12 @@ function setBadge() {
     const mins = Math.max(1, Math.round(age / 60_000));
     text = `STALE · ${mins}m`;
     title = `Live feed last refreshed ${mins} min ago — prices may be out of date (delayed, unofficial demo feed).` + newsNote;
-  } else if (dataMode.market === "live" && liveCount >= total) {
+  } else if (state === "live") {
     text = "DELAYED ~10 MIN · UNOFFICIAL";
     title = "All market data is delayed, unofficial demo data." + newsNote;
-  } else if (dataMode.market === "live" && liveCount > 0) {
-    text = `MIXED · ${liveCount} LIVE / ${total - liveCount} SIM`;
-    title = `${liveCount} contracts on delayed real data; ${total - liveCount} still simulated `
+  } else if (state === "mixed") {
+    text = `MIXED · ${liveCount} LIVE / ${simCount} SIM`;
+    title = `${liveCount} contracts on delayed real data; ${simCount} still simulated `
           + `(Euronext has no free feed). Weather: ${dataMode.weather}.` + newsNote;
   } else if (dataMode.news === "live") {
     text = "SIMULATED · LIVE NEWS";

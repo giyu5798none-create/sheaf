@@ -1,14 +1,35 @@
-import { contracts, categories, spreads, fxPairs, cash, news, dataMode, microTicksOn, bySymbol } from "../data.js";
+import { contracts, categories, spreads, fxPairs, cash, news, microTicksOn, bySymbol } from "../data.js";
+import { marketMode } from "../store.js";
+import { feedStale } from "../live.js";
 import { formatPct, formatPrice, direction, arrowSvg, esc, newsAgo } from "../format.js";
-import { renderTerminalBoard, updateTerminalRow, renderTopMovers, renderHeatmap, tpanelHead, sessionInfo, asOfLine, boardSort } from "../components.js";
+import { renderTerminalBoard, updateTerminalRow, renderTopMovers, renderHeatmap, tpanelHead, sessionInfo, asOfLine, boardSort, paintSimTags } from "../components.js";
 import { basis, centsPerBuToUsdPerTonne, BU_PER_TONNE } from "../hedging.js";
 import { pageSignal } from "../router.js";
 
-const boardNote = () => (dataMode.market === "live"
-  ? "delayed · unofficial demo feed"
-  : "simulated · settlement basis")
-  + " · bid/ask indicative (last ± tick — no order book on delayed feeds)"
-  + (microTicksOn() ? " · PRO preview ticks (sim)" : "");
+// Provenance word for the densest board in the app — driven by marketMode(), the
+// same resolver behind the topbar badge, so the two can never contradict each
+// other. Mixed names the count and defers to the per-row SIM tags for WHICH rows.
+// "~10 min" is only claimed while the feed is actually that fresh — past the
+// stale threshold it degrades to a plain "delayed", matching the badge's
+// STALE · Xm rather than contradicting it.
+// Any summary that calls the tape real has to exempt the rows that aren't —
+// same reason mixed carries it, so the snapshot wording carries it too.
+const simSuffix = (n) => (n ? ` · ${n} sim ${n === 1 ? "row" : "rows"} tagged` : "");
+const MODE_NOTE = {
+  live: () => `delayed${feedStale() ? "" : " ~10 min"} · unofficial demo feed`,
+  mixed: (n) => `delayed · unofficial demo feed${simSuffix(n)}`,
+  sim: () => "simulated · settlement basis",
+};
+const boardNote = () => {
+  const { state, simCount } = marketMode();
+  // Snapshot builds are real data frozen at export — neither live nor simulated.
+  const mode = window.__SHEAF_SNAPSHOT ? `snapshot · real data frozen at export${simSuffix(simCount)}`
+    : state === "mixed" ? MODE_NOTE.mixed(simCount)
+    : MODE_NOTE[state]();
+  return mode
+    + " · bid/ask indicative (last ± tick — no order book on delayed feeds)"
+    + (microTicksOn() ? " · PRO preview ticks (sim)" : "");
+};
 
 const perfChip = (pct) => {
   const dir = pct > 0 ? "up" : pct < 0 ? "down" : "flat";
@@ -98,7 +119,7 @@ export function render(el) {
     <div class="term-grid">
       <div class="term-col">
         <section class="tpanel" aria-label="Futures board">
-          ${tpanelHead("Grain futures", boardNote(),
+          ${tpanelHead("Futures", boardNote(),
             `<button type="button" class="tp-flat" id="board-flat" aria-pressed="${esc(boardSort.flat)}" title="Ignore category grouping — sort every row as one list">Flat</button>`)}
           <p class="tp-asof" id="board-asof">${asOfLine()}</p>
           <div id="term-board" class="board-skel" aria-busy="true"></div>
@@ -166,12 +187,20 @@ export function render(el) {
   }, { signal: pageSignal() });
   renderTopMovers(el.querySelector("#top-movers"), contracts);
 
-  // Board "as of" line: cheap 1 Hz repaint of just the timestamp node
-  // (gf:tick can fire ~10×/s in PRO preview — no need to track it directly).
+  // Board "as of" line + provenance note: cheap 1 Hz repaint of just those two
+  // text nodes (gf:tick can fire ~10×/s in PRO preview — no need to track it
+  // directly). The note rides this timer, NOT gf:tick: the mode can change with
+  // no tick at all (a dead backend clears liveSymbols, and the sim loop is
+  // session-gated), so a tick-driven note could keep claiming "delayed" long
+  // after the feed died. This page already owns a 1 Hz timer, so it diffs the
+  // string here instead of listening for gf:data {scope:"mode"}.
   const asofEl = el.querySelector("#board-asof");
+  const noteEl = el.querySelector('[aria-label="Futures board"] .tp-note');
   const asofTimer = setInterval(() => {
     const s = asOfLine();
     if (asofEl.textContent !== s) asofEl.textContent = s;
+    const n = boardNote();
+    if (noteEl && noteEl.textContent !== n) noteEl.textContent = n;
   }, 1000);
   pageSignal().addEventListener("abort", () => clearInterval(asofTimer));
 
@@ -197,9 +226,11 @@ export function render(el) {
     tr.classList.remove("flash-up", "flash-down");
     void tr.offsetWidth;
     tr.classList.add(ev.detail.dir === "up" ? "flash-up" : "flash-down");
-    // First real hydration flips the board note to the delayed-feed label.
-    const note = el.querySelector('[aria-label="Futures board"] .tp-note');
-    if (note && note.textContent !== boardNote()) note.textContent = boardNote();
+  }, { signal: pageSignal() });
+
+  // Provenance flip → the per-row tags the header's summary refers to.
+  window.addEventListener("gf:data", (ev) => {
+    if (ev.detail.scope === "mode") paintSimTags(el.querySelector("#term-board"));
   }, { signal: pageSignal() });
 
   // Real headlines → swap the Wire panel.

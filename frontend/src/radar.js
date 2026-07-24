@@ -21,7 +21,7 @@
 // Over file:// (offline bundle) the fetches are skipped and those factors report
 // "needs live backend" honestly. Named single-line imports/exports — bundler rule.
 
-import { bySymbol, dailyBars, regions, regionStatus, liveSymbols } from "./data.js";
+import { bySymbol, dailyBars, regions, regionStatus, liveSymbols, dataMode } from "./data.js";
 import { sma } from "./indicators.js";
 import { getJSON } from "./live.js";
 import { formatPrice, formatPct, direction, arrowSvg, esc } from "./format.js";
@@ -193,7 +193,10 @@ function fundamentalsDim(root, sndData, gated) {
 }
 
 function weatherDim(root) {
-  const base = { key: "weather", label: "Crop weather", source: "NASA POWER / NASS", mode: "live" };
+  // Mode follows the actual regions payload: these anomalies are fixtures until
+  // /api/regions hydrates them (unlike the other dimensions, which only render
+  // once their real fetch has landed and so can state their cadence statically).
+  const base = { key: "weather", label: "Crop weather", source: "NASA POWER / NASS", mode: dataMode.weather === "live" ? "live" : "sim" };
   const kws = CROP_KEYWORDS[root] || [];
   const matched = kws.length ? regions.filter((r) => kws.some((k) => r.crop.toLowerCase().includes(k))) : [];
   if (!matched.length) return { ...base, score: null, value: "—", note: "No tracked growing region" };

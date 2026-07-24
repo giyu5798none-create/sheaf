@@ -165,7 +165,10 @@ export function mountGate() {
     cta.classList.add("pressed");
     if (!reduced) bell();
     if (toMarkets) location.hash = "#/markets";
-    gate.querySelectorAll(".gq-tag").forEach((t) => { t.textContent = "LIVE"; t.classList.add("live"); });
+    // Colour-only flourish: these quotes are fixture prevSettle values rendered
+    // once and never updated, so they stay tagged IND. (They used to flip to
+    // "LIVE" on press — a data claim the gate has no feed to back.)
+    gate.querySelectorAll(".gq-tag").forEach((t) => t.classList.add("live"));
     sub.textContent = `SESSION OPEN · ${sessionId()}`;
     globe.open();
     announce.textContent = "Session open. Entering Sheaf.";

@@ -143,6 +143,23 @@ export function replaceDaily(symbol, bars) { dailyCache.set(symbol, bars); }
 // Current provenance, read by the topbar badge and panel notes.
 export const dataMode = { market: "sim", weather: "sim", news: "sim" };
 
+// THE market-provenance resolver: one derivation of "what is this tape?", shared
+// by the topbar badge (live.js setBadge) and every panel note that claims a mode.
+// Duplicating the branch is how the board came to say "simulated" over delayed-real
+// rows while the badge said MIXED — read this instead of re-deriving from dataMode.
+//   sim   — no reachable backend (or none yet): fixtures + the sim tick loop
+//   mixed — real prints for some rows; the rest (Euronext, canola) still simulated
+//   live  — every contract is on the real delayed feed
+export function marketMode() {
+  const total = contracts.length;
+  const liveCount = liveSymbols.size;
+  // Zero real rows reads as "sim" even if dataMode still says live: a tape with
+  // nothing real on it IS simulated, whatever the flag survived from.
+  const state = dataMode.market !== "live" || liveCount === 0 ? "sim"
+    : liveCount >= total ? "live" : "mixed";
+  return { state, liveCount, simCount: total - liveCount, total };
+}
+
 // FX pairs the grain trade watches — computed FRESH from the live contract
 // objects on every call. (The old module-load snapshot froze one number in the
 // Forex panel while the board kept moving: an on-screen self-contradiction.)

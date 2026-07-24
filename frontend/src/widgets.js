@@ -7,7 +7,7 @@
 
 import { contracts, bySymbol, dailyBars, categories, spreads, fxPairs, cash, news, reportCalendar, microTicksOn } from "./data.js";
 import { renderCandles } from "./candles.js";
-import { renderTerminalBoard, updateTerminalRow, renderHeatmap, renderTopMovers } from "./components.js";
+import { renderTerminalBoard, updateTerminalRow, renderHeatmap, renderTopMovers, paintSimTags } from "./components.js";
 import { formatPrice, formatPct, direction, arrowSvg, esc, newsAgo, untilLabel } from "./format.js";
 import { isStarred, starredSymbols } from "./watchlist.js";
 import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, dimChip } from "./radar.js";
@@ -206,6 +206,11 @@ export const WIDGETS = {
         cfg.exchange = ev.target.value;
         ctx.save();
         draw();
+      }, { signal: ctx.signal });
+      // Same paint-time-split problem as the Markets board: repaint the SIM
+      // tags when the feed's provenance changes (see components.paintSimTags).
+      window.addEventListener("gf:data", (ev) => {
+        if (ev.detail.scope === "mode") paintSimTags(body(el));
       }, { signal: ctx.signal });
       draw();
     },

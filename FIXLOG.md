@@ -3,6 +3,157 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · E4 — Copy truth pass: provenance words come from one resolver
+
+The densest board in the app said **"simulated"** over 48 rows of delayed-real
+data. The brand is provenance honesty, so that one word did more damage than a
+broken feature would. The fix is not new copy — it is deleting the second
+opinion: every panel that names the tape now asks the same resolver the topbar
+badge asks, so the two cannot disagree again.
+
+### The premise was half-stale (7th prompt running)
+
+`boardNote()` already branched on `dataMode.market`, so the literal string in the
+review ("GRAIN FUTURES simulated") only appears before the first hydration. What
+was actually broken is worse and less visible:
+
+1. **No mixed state.** 48 live + 4 sim rows printed a flat "delayed" for the
+   whole board — the badge's `MIXED · 48 LIVE / 4 SIM` had no counterpart.
+2. **The fallback path is silent.** `refreshQuotes()`'s catch clears
+   `liveSymbols` and flips `dataMode` **without dispatching anything**, and the
+   note was repainted from a `gf:tick` handler. Ticks come from the sim loop,
+   which is session-gated — so on a closed market a dead backend left the board
+   claiming "delayed" indefinitely while the badge said SIMULATED. The friend's
+   own kill-the-backend verify would have caught this; the stale-premise reading
+   is what hid it.
+3. **Snapshot builds** (the artifact the reviewer actually opens) would have
+   claimed "delayed" while the badge said SNAPSHOT.
+
+### One resolver
+
+`store.marketMode()` → `{state: "sim" | "mixed" | "live", liveCount, simCount,
+total}`. It lives in `store.js` because that module already owns `dataMode`,
+`liveSymbols` and `contracts` — no new import edges, E1's acyclic rule intact.
+`live.js setBadge()` now consumes it instead of re-deriving the split, so badge
+and board read the same number by construction. Zero-live-rows resolves to `sim`
+even if `dataMode` still says live: a tape with nothing real on it *is*
+simulated, whatever flag survived.
+
+Board wording, snapshot checked first:
+
+| State | Board header |
+| --- | --- |
+| snapshot | `snapshot · real data frozen at export · 4 sim rows tagged` |
+| live, fresh | `delayed ~10 min · unofficial demo feed` |
+| live, stale | `delayed · unofficial demo feed` |
+| mixed | `delayed · unofficial demo feed · 4 sim rows tagged` |
+| sim | `simulated · settlement basis` |
+
+The per-row SIM tags stay the specific truth the summary points at. The sim-row
+suffix rides both the mixed **and** snapshot wordings: any summary that calls the
+tape real has to exempt the rows that aren't.
+
+### Silence fixed at the source
+
+`setBadge()` now calls `announceMode()`, which dispatches
+`gf:data {scope:"mode"}` on any change of provenance (never on the boot paint —
+consumers render fresh anyway). Every `setBadge()` call site is a transition
+point, so panels can listen instead of poll. Markets already owns a 1 Hz timer
+for its as-of line, so its note rides that; `#/tools` listens.
+
+**Two bugs surfaced while verifying, both fixed here because the new copy
+depends on them:**
+
+- **The per-row SIM tags were painted once and never repainted.** They come from
+  the live/sim split *at paint time*, and a fresh load straight to `#/markets`
+  paints before hydration — so **no row was tagged for the entire session**
+  (navigating away and back was the only cure). The new header promises "4 sim
+  rows tagged"; without this it pointed at tags nobody could see.
+  `components.paintSimTags(root)` repaints them on the mode broadcast —
+  attribute-only, so sort order, scroll and focus survive. Wired into the
+  Markets board and the My Space board widget.
+- **"~10 min" never degraded.** The badge stops claiming ~10 min past 15
+  minutes (`STALE · Xm`), but `asOfLine()` asserted `· delayed ~10 min`
+  unconditionally, so a 21-minute-old tape read `as of 16:41 CT · delayed ~10
+  min` next to a badge screaming `STALE · 21m`. New `live.feedStale()` export
+  (same threshold, same private timestamp) gates the claim in both the as-of
+  line and the board note. `#/radar` reuses `asOfLine()`, so it inherits the fix.
+
+### Audit (step 2) — every provenance string in `frontend/src`
+
+Grep terms: `simulated`, `delayed`, `live`, `as of`, `indicative`. ~40 hits.
+
+| Verdict | Where |
+| --- | --- |
+| **WRONG → fixed** | `markets.js` board note (no mixed state, tick-driven, no snapshot case); `markets.js` panel title **"Grain futures"** over a board that is 52 instruments across 8 categories incl. metals/energy/dairy → **"Futures"**; `gate.js:168` flipped the quote-strip tags to **"LIVE"** on press — they are fixture `prevSettle` values rendered once and never updated (now colour-only, text stays `IND`); `radar.js weatherDim` hardcoded `mode: "live"` while the anomalies are fixtures until `/api/regions` lands (now follows `dataMode.weather`); `tools.js` basis note asserted "from the delayed feed" statically; `components.asOfLine` + board note "~10 min" (above) |
+| **Correctly dynamic** | `live.js setBadge` (the source); `asOfLine` "simulated tape"; per-row sim tags; `alerts.js simTag`; news feed badge + panel note; `weather.js` card lede; `radar.js` momentum mode + gated-factor notes; `contract.js` bars-chip; outage banner; sidebar OFFLINE DEMO; `authmodal.js` demo copy; `myspace.js` sync line |
+| **Correctly static** | spreads "simulated"; cash "basis simulated" (fixtures in every mode); IND / open-interest tooltips; curve panel "delayed feed" and radar's `weekly` / `world · annual` / `delayed` cadences (all render-gated on real fetched data); tools page microlabel "delayed/simulated feed" (true either way); pricing + upgrade product copy; footer |
+| **Not copy** | comments; the `ms-live` class name; `CME_LIVESTOCK_HOURS` |
+
+### Step 3 — the honest notes still render
+
+Footer lives in the `index.html` shell after `#view`, so it is on every route
+including `view-wide` pages and the logged-out landing (walked all 10). The
+upgrade page's "billing isn't wired up yet" fine print is present in all three
+self-serve branches (fresh / trial-used / legacy-pro); the org-managed branch
+makes no billing claim by design. Both left exactly as they were.
+
+### Verified live
+
+Own rig, so the kill/restart is real and no other session's backend was touched:
+backend `:8010` (`--no-proxy-headers`, `GF_DISABLE_SCHEDULER=1`), frontend
+`:4176`, throwaway account, `errwatch.getErrorSummary()` empty at every step.
+
+- **Backend up:** badge `MIXED · 48 LIVE / 4 SIM` ↔ header `delayed · unofficial
+  demo feed · 4 sim rows tagged`, per-row tags on exactly RS/EBM/ECO/EMA.
+- **Fresh load straight to `#/markets`** (the case that used to show zero tags):
+  4 tags visible, header and badge agree.
+- **Backend killed, no reload:** at the 3rd failed poll both flipped together —
+  badge `SIMULATED · LIVE NEWS`, header `simulated · settlement basis`, all sim
+  tags cleared (proving the broadcast reached the board), outage banner up.
+- **Killed + reloaded:** badge `SIMULATED`, header `simulated · settlement
+  basis`, radar's crop-weather chip `· sim` (it says `live` when regions really
+  did hydrate — verified both ways).
+- **Restarted:** both recovered inside one poll cycle with no reload, tags back,
+  banner cleared.
+- **All four wordings captured from the shipped code**, each paired with the
+  predicate value at write time via a `MutationObserver` on the note node:
+  stale+live → `delayed · unofficial demo feed`; fresh+live → `delayed ~10 min ·
+  unofficial demo feed`. Freshness was produced by stripping `fetchedAt` from
+  the real `/api/quotes` response through the real hydrate path (CBOT is shut
+  for the weekend, so the rig's own rows are legitimately 20+ min old); the
+  all-live state by adding the 4 no-feed symbols to `liveSymbols`. Both probes
+  reverted.
+- Gate: tags read `IND` before **and** during the press, class-only flip.
+
+Bundles rebuilt and executed over http (51 modules; plain 663 KB / snapshot
+1.39 MB, 73 endpoints, 0 raw import/export leaks): plain shows `SIMULATED` +
+`simulated · settlement basis` + `simulated tape`; snapshot shows `SNAPSHOT ·
+DELAYED·UNOFFICIAL` + `snapshot · real data frozen at export · 4 sim rows
+tagged` with RS/EBM/ECO/EMA tagged. Board title reads **Futures** in both.
+
+Pane note for the next session: a hidden pane intensive-throttles intervals to
+~1/min, so the 1 Hz note repaint was observed at ~60 s here. Measured cadence in
+a hidden pane is not the shipped cadence — the `MutationObserver` pairing above
+is the instrument that does not care.
+
+### Adjacent finding, NOT fixed here (entitlements, not copy)
+
+**The snapshot review build signs the reviewer in as `free`, not `pro`** — the
+opposite of what `auth.js:116-120` says it does, so the friend hits the paywall
+teaser on S&D / Positioning / Tools / My Space instead of seeing them. Cause:
+
+```js
+const demoTier = state.tier || (window.__SHEAF_SNAPSHOT ? "pro" : "free");
+```
+
+`state` is initialised with `tier: "free"` (and reset to `"free"` on logout), so
+the left operand is always truthy and the snapshot branch is unreachable.
+Present since the initial import — verified live on the rebuilt snapshot bundle
+(`sheaf-session.tier === "free"`, `#/snd` renders the teaser). One-line fix, but
+it changes what the reviewer is entitled to see, so it is Alex's call rather
+than a copy-pass side effect.
+
 ## 2026-07-25 · E3 — Product naming migration: grainflow → sheaf (storage-safe)
 
 The product has been Sheaf since the rebrand; the plumbing was still grainflow.

@@ -7,9 +7,15 @@
 
 import { pageSignal } from "../router.js";
 import { cash, bySymbol } from "../data.js";
+import { marketMode } from "../store.js";
 import { tpanelHead } from "../components.js";
 import { esc } from "../format.js";
 import { HEDGE_CONTRACTS, BU_PER_TONNE, breakEvenCents, revenuePerAcre, toContractUnit, hedgeRatio, actualCoveragePct, priceMovePnl, centsPerBuToUsdPerTonne } from "../hedging.js";
+
+// The cash side is always fixtures; only the FUTURES side's provenance moves,
+// so the word tracks marketMode() and repaints on gf:data {scope:"mode"}.
+const basisNote = () => `Simulated cash fixtures — CBOT futures from the ${
+  marketMode().state === "sim" ? "simulated" : "delayed"} feed; basis illustrative.`;
 
 /* ---------- small local formatters ---------- */
 
@@ -78,7 +84,7 @@ export function render(el) {
         ${tpanelHead(`<span id="tf-basis-h">Cash basis</span>`, "basis = cash − futures")}
         <div class="tool-body">
           <p class="tool-formula" aria-hidden="true">basis = cash − futures &nbsp;(same unit)</p>
-          <p class="tf-note">Simulated cash fixtures — CBOT futures from the delayed feed; basis illustrative.</p>
+          <p class="tf-note" id="tf-basis-note">${basisNote()}</p>
           <div class="tf-basis-wrap" id="tf-basis-wrap" aria-live="polite"></div>
         </div>
       </section>
@@ -329,6 +335,14 @@ export function render(el) {
 
   // Live board moves ripple into the two futures-dependent panels only.
   window.addEventListener("gf:tick", () => { paintBasis(); paintBE(); }, { signal: sig });
+
+  // Feed provenance can change with no tick at all (backend death, closed
+  // session) — relabel on the broadcast rather than trusting the tape.
+  window.addEventListener("gf:data", (ev) => {
+    if (ev.detail.scope !== "mode") return;
+    const n = $("tf-basis-note");
+    if (n) n.textContent = basisNote();
+  }, { signal: sig });
 
   paintBasis();
   paintBE();

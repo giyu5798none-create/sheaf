@@ -1,7 +1,7 @@
 import { esc, formatPrice, formatChange, formatPct, formatVolume, direction, arrowSvg, monthTag } from "./format.js";
 import { sparkline } from "./sparkline.js";
 import { dataMode, liveSymbols, cbotOpenAt, euronextOpenAt, globexOpenAt } from "./data.js";
-import { lastQuotesTime } from "./live.js";
+import { lastQuotesTime, feedStale } from "./live.js";
 import { isLoggedIn } from "./auth.js";
 import { isStarred, toggleStar } from "./watchlist.js";
 
@@ -15,7 +15,9 @@ const CT_TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Chicago", 
 export function asOfLine() {
   const t = lastQuotesTime();
   if (dataMode.market !== "live" || !t) return "simulated tape";
-  return `as of ${CT_TIME.format(t)} CT · delayed ~10 min`;
+  // Past the stale threshold the delay is no longer ~10 min — drop the claim
+  // and let the timestamp (and the badge's STALE · Xm) carry the age.
+  return `as of ${CT_TIME.format(t)} CT` + (feedStale() ? "" : " · delayed ~10 min");
 }
 
 /* ---------- Stat tiles ---------- */
@@ -293,6 +295,21 @@ export function renderTerminalBoard(el, contracts, groupList, opts = {}) {
         el.querySelector(`.th-sort[data-sort="${key}"]`)?.focus(); // re-render eats focus; keyboard cycling must survive
       });
     });
+  }
+}
+
+// Per-row SIM tags are painted from the live/sim split AT PAINT TIME, but that
+// split changes after the paint: a fresh load renders fixtures (mode "sim", so
+// no row is singled out), then hydration flips most rows to real data. The board
+// is not re-rendered on hydration, so those tags stayed hidden for the whole
+// session unless something else forced a re-render — leaving the header's "N sim
+// rows tagged" summary pointing at tags nobody could see. Repaint them on the
+// mode broadcast; attribute-only, so sort order, scroll and focus survive.
+export function paintSimTags(root) {
+  if (!root) return;
+  for (const tag of root.querySelectorAll('[data-f="simtag"]')) {
+    const tr = tag.closest("tr[data-sym]");
+    if (tr) tag.hidden = !(dataMode.market === "live" && !liveSymbols.has(tr.dataset.sym));
   }
 }
 
