@@ -60,6 +60,11 @@ def canon(importer_key, spec):
 IMPORT_RE = re.compile(r'^\s*import\s*\{([^}]*)\}\s*from\s*["\']([^"\']+)["\']\s*;?\s*$')
 # Side-effect import (`import "./errwatch.js";`) — evaluate the module, bind nothing.
 BARE_IMPORT_RE = re.compile(r'^\s*import\s*["\']([^"\']+)["\']\s*;?\s*$')
+# Named re-export barrel line (`export { a, b } from "./x.js";`) — require the
+# source module, bind the names locally, and export them (E1: data.js barrel).
+# Destructure-at-require semantics match the import transform: fine for const
+# objects/functions (everything this codebase exports), NOT for live bindings.
+REEXPORT_RE = re.compile(r'^\s*export\s*\{([^}]*)\}\s*from\s*["\']([^"\']+)["\']\s*;?\s*$')
 EXPORT_DECL_RE = re.compile(r'^(\s*)export\s+((?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*))')
 
 def transform(key, src):
@@ -84,6 +89,24 @@ def transform(key, src):
                     parts.append(f"{orig}: {alias}")
                 else:
                     parts.append(n)
+            out_lines.append(f'  const {{ {", ".join(parts)} }} = __require("{target}");')
+            continue
+        mr = REEXPORT_RE.match(line)
+        if mr:
+            names_raw, spec = mr.group(1), mr.group(2)
+            target = canon(key, spec)
+            parts = []
+            for n in names_raw.split(","):
+                n = n.strip()
+                if not n:
+                    continue
+                if " as " in n:
+                    orig, alias = [x.strip() for x in n.split(" as ")]
+                    parts.append(f"{orig}: {alias}")
+                    exported.append(alias)
+                else:
+                    parts.append(n)
+                    exported.append(n)
             out_lines.append(f'  const {{ {", ".join(parts)} }} = __require("{target}");')
             continue
         me = EXPORT_DECL_RE.match(line)

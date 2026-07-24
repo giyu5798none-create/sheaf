@@ -31,9 +31,11 @@ CHECK 1 — XSS DISCIPLINE (heuristic).
 CHECK 2 — MODULE HYGIENE.
     Exactly the shapes tools/build_share.py can transform (single-line
     `import { a, b } from "./x.js";`, single-line bare `import "./x.js";`,
-    declaration-form `export function|const|let|var|class`) — no default
-    exports, no `export {...}` lists, no `export *`, no dynamic import(),
-    no multi-line imports.  Specifiers must be relative, resolve INSIDE
+    declaration-form `export function|const|let|var|class`, single-line
+    named re-export `export { a, b } from "./x.js";` — the E1 barrel
+    shape) — no default exports, no `export {...}` lists WITHOUT `from`,
+    no `export *`, no dynamic import(), no multi-line imports.
+    Specifiers (import AND re-export) must be relative, resolve INSIDE
     frontend/src, and exist on disk (catches CDN/URL imports, which C3's
     CSP would block at runtime anyway).  index.html: every <script> must be
     type="module" with a src (C3 blocks inline), and no on*= attribute
@@ -874,6 +876,26 @@ def check_markup_templates(ctx, exempt):
 IMPORT_NAMED_RE = re.compile(r'^\s*import\s*\{[^}]*\}\s*from\s*["\']([^"\']+)["\']\s*;?\s*$')
 IMPORT_BARE_RE = re.compile(r'^\s*import\s*["\']([^"\']+)["\']\s*;?\s*$')
 EXPORT_DECL_LINE_RE = re.compile(r"^\s*export\s+(?:async\s+)?(?:function|const|let|var|class)\s+[A-Za-z_$]")
+# Named re-export (the E1 barrel shape) — must stay in lockstep with
+# build_share.py's REEXPORT_RE (check 2 IS the bundler contract).
+REEXPORT_LINE_RE = re.compile(r'^\s*export\s*\{[^}]*\}\s*from\s*["\']([^"\']+)["\']\s*;?\s*$')
+
+
+def _check_specifier(ctx, spec, line_no, what):
+    """Shared specifier rules for import and re-export lines: relative,
+    resolves inside frontend/src, exists on disk."""
+    if not spec.startswith("."):
+        ctx.findings.append((2, line_no,
+                             "non-relative %s (CDN/bare specifiers break the no-build app and violate C3's CSP)" % what,
+                             spec))
+        return
+    target = os.path.normpath(os.path.join(os.path.dirname(ctx.path), spec))
+    if not (target.startswith(SRC + os.sep) or target == SRC):
+        ctx.findings.append((2, line_no,
+                             "%s resolves OUTSIDE frontend/src" % what, spec))
+    elif not os.path.isfile(target):
+        ctx.findings.append((2, line_no,
+                             "%s target does not exist" % what, spec))
 
 
 def check_modules(ctx):
@@ -898,27 +920,18 @@ def check_modules(ctx):
                                          'unsupported import shape — the share bundler transforms only SINGLE-LINE `import { a, b } from "./x.js";` and bare `import "./x.js";`',
                                          stripped[:90]))
                     continue
-                spec = m.group(1)
-                if not spec.startswith("."):
-                    ctx.findings.append((2, line_no,
-                                         "non-relative import (CDN/bare specifiers break the no-build app and violate C3's CSP)",
-                                         spec))
-                    continue
-                target = os.path.normpath(os.path.join(os.path.dirname(ctx.path), spec))
-                if not (target.startswith(SRC + os.sep) or target == SRC):
-                    ctx.findings.append((2, line_no,
-                                         "import resolves OUTSIDE frontend/src", spec))
-                elif not os.path.isfile(target):
-                    ctx.findings.append((2, line_no,
-                                         "import target does not exist", spec))
+                _check_specifier(ctx, m.group(1), line_no, "import")
         elif stripped.startswith("export"):
             if re.match(r"^\s*export\s+default\b", line):
                 ctx.findings.append((2, line_no,
                                      "default export — the share bundler supports NAMED declaration exports only",
                                      stripped[:90]))
+            elif REEXPORT_LINE_RE.match(line):
+                _check_specifier(ctx, REEXPORT_LINE_RE.match(line).group(1),
+                                 line_no, "re-export")
             elif not EXPORT_DECL_LINE_RE.match(line):
                 ctx.findings.append((2, line_no,
-                                     "unsupported export shape — bundler handles `export function|const|let|var|class NAME` declarations only (no lists/re-exports/`export *`)",
+                                     'unsupported export shape — bundler handles `export function|const|let|var|class NAME` declarations and single-line `export { a, b } from "./x.js";` re-exports (no bare lists/`export *`)',
                                      stripped[:90]))
     for m in re.finditer(r"\bimport\s*\(", src):
         if ctx.scan.cls[m.start()] == "c":

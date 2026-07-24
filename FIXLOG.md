@@ -3,6 +3,95 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-24 · E1 — Decompose data.js (god module) with zero behavior change
+
+`frontend/src/data.js` (543 lines, 26 exports, 21 importers) is now a
+14-line re-export barrel over four new modules:
+
+- **fixtures.js** — CONTRACTS (52 rows), categories/tickerSymbols,
+  LIMIT_CAP_PCT, SPECS + specsFor, spreads, cash, exchanges/benchmarks,
+  reportCalendar. Pure static reference data; nothing here is mutated at
+  runtime.
+- **sessions.js** — nowIn/cbotOpenAt/euronextOpenAt/globexOpenAt/
+  sessionOpen (+ its 30s cache). Zero imports.
+- **store.js** — THE mutable module: contracts (built from fixtures rows),
+  dailyBars/replaceDaily cache, bySymbol, repairQuote, liveSymbols,
+  dataMode, fxPairs, news, regions/regionStatus. Header documents the
+  mutation contract (live.js hydration / sim loop / micro-ticks) and the
+  repairQuote invariant, as the prompt asked.
+- **sim.js** — the tick engine: simStep (private), startTicks,
+  setMicroTicks, microTicksOn. Imports store + sessions.
+
+Graph is acyclic: fixtures ← store ← sim → sessions; barrel re-exports all
+26 original names so **every importer is untouched this pass**. Only two
+names crossed module boundaries as new internal exports (CONTRACTS,
+LIMIT_CAP_PCT — absent from the barrel, so the public surface is
+byte-identical).
+
+**Placement deviation (documented, deliberate):** the prompt sketched the
+seeded RNG generators (mulberry32/makeIntraday/makeDaily) into sim.js.
+They build the STORE's initial state (contracts' intraday history, the
+daily-bars cache), so sim.js hosting them would make store.js ⇄ sim.js
+circular — legal in native ESM, but the share bundler's require-time
+destructures would snapshot an empty module mid-cycle and break the
+single-file build. They live in store.js as private init machinery; the
+RUNNING engine (steppers + loops) is what sim.js owns. Also: sim.js
+imports store+sessions, not fixtures (the prompt guessed fixtures).
+
+**Enabling work the prompt anticipated:** the share bundler had no
+re-export support (D2 flagged this as a prerequisite). `build_share.py`
+gained a REEXPORT_RE branch (`export { a, b } from "./x.js";` →
+`__require` destructure + exports assignments, same alias handling as its
+import branch), and `check_frontend.py` check 2 now accepts exactly that
+single-line named shape — specifier validated by the same rules as
+imports (relative, inside src, exists) via a shared helper. Bare
+`export {}` lists without `from`, `export *`, defaults, and multi-line
+forms stay banned.
+
+Mechanical zero-change proof: comment-stripped, keyword-normalized code
+lines of old data.js vs the four new modules multiset-diff EMPTY both
+directions (380 = 380); export-name parity 26/26; lint clean over the
+49-module tree.
+
+Verified live (backend up, pane at :4173): boot with 0 errwatch errors;
+48 live symbols hydrate through the barrel; barrel/store/sim resolve to
+the SAME module instances (singleton probe); session gates honest on a
+Fri-evening board (CBOT+Euronext closed → sim symbols still, Globex open);
+pro trial walk — micro-ticks fire (21 ticks/9s across 16 open-session
+symbols, up/down balanced, every ticked symbol live-or-open), markets
+board 60 rows with live cell flashes + Cash & basis + FX panels, radar
+8×5-factors + sparkline, ZC contract page candles/SMA/RSI/curve/COT/specs,
+news 30 GDELT items, weather statuses, screener/positioning/snd/tools/
+myspace all render un-teased as pro, alerts bell opens, Grain Radar widget
+mounts on the desk; logged-out landing + pricing intact; throwaway QA
+account deleted after (3 real accounts untouched). Backend-down origin
+(CORS-refused second port): SIMULATED badge, fixture prints (ZC 448.5),
+10 fixture news items, 0 errors. Share bundle regen: **49 modules**,
+649 KB, 0 leaked ESM statements, boots over http with one-click gate exit,
+`?demo=1` demo session labeled OFFLINE DEMO, dashboard renders.
+
+VERIFY block (run literally, post-paste): gate shown after clearing the
+once-per-session flag (globe canvas + "Follow the Grain"), ONE-click exit
+→ landing; login through the real auth modal ("Continue with Email",
+fresh throwaway, live non-demo session) → logged-in home IS the dashboard
+(greeting/radar snapshot/movers/catalysts/wire all present); markets ticks
+flash as pro — 22 gf:tick/9s across 16 open-session symbols producing 86
+flash-class mutations on the board (measure right after a reload: Chrome's
+hidden-pane intensive throttling clamps intervals to ~1/min after ~5 min
+hidden and reads as a false dead-tape); radar 8 rows × 5 factors + tilt +
+sparkline + not-investment-advice line; ZC charts with SMA/RSI/Bollinger/
+drawing toolbar/Forward curve/Managed money; alerts panel opens with form.
+Sim fallback done with a REAL kill this time: backend killed → reload →
+badge "SIMULATED + PRO PREVIEW", dataMode all-sim, liveSymbols 0, fixture
+prints (ZC 448.5), logged-in session survives (C5 grace), 0 errors; backend
+restarted (`--no-proxy-headers` per C6) → reload → "MIXED · 48 LIVE / 4
+SIM", 48 re-hydrated, ZC 487.25, 0 errors. file:// leg: pane refuses
+file:// (long-standing), so demo mode proven over http with `?demo=1`
+(C5's exact equivalence gate) + structural check that the compiled bundle
+carries the `demoContext`/`protocol === "file:"` branches — double-click
+eyeball remains for Alex (bundle at the session scratchpad, Sheaf-e1.html).
+Both QA throwaways deleted; 3 real accounts intact.
+
 ## 2026-07-24 · D2 — Frontend guardrails without a build step (lint-in-CI shape)
 
 New `tools/check_frontend.py` — stdlib Python, exit 1 on findings, <0.5s
