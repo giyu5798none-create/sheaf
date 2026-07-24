@@ -61,10 +61,30 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
 // recompute honestly at render time; fixture items keep their canned label.
 export function newsAgo(n, now = Date.now()) {
   if (n.t == null) return n.ago ?? "—";
-  const m = Math.max(0, Math.round((now - n.t) / 60000));
+  return agoLabel(n.t, now);
+}
+
+// Age label from a bare epoch-ms stamp. Split out of newsAgo() so the live
+// stamp tick (stamps.js) can relabel an already-rendered node from its
+// data-ts attribute without needing the item object back.
+export function agoLabel(t, now = Date.now()) {
+  const m = Math.max(0, Math.round((now - t) / 60000));
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h} h` : `${Math.floor(h / 24)} d`;
+}
+
+// Countdown to a scheduled release. Takes a Date or epoch ms — subtraction
+// coerces either. (Was duplicated as news.js countdown() and widgets.js
+// untilLabel(); one copy now, so the two calendars can't drift.)
+export function untilLabel(when, now = Date.now()) {
+  const ms = when - now;
+  if (ms <= 0) return "now";
+  const days = Math.floor(ms / 86400000);
+  const hours = Math.floor((ms % 86400000) / 3600000);
+  if (days > 0) return `in ${days}d ${hours}h`;
+  const mins = Math.floor((ms % 3600000) / 60000);
+  return `in ${hours}h ${mins}m`;
 }
 
 // Arrow glyph so direction is never conveyed by color alone.

@@ -1,6 +1,7 @@
 import { news, reportCalendar, dataMode } from "../data.js";
-import { arrowSvg, esc, newsAgo } from "../format.js";
+import { arrowSvg, esc, newsAgo, untilLabel } from "../format.js";
 import { pageSignal } from "../router.js";
+import { startStamps, tsAttr, untilAttr } from "../stamps.js";
 
 const impactTag = (impact) => {
   if (!impact) return ""; // real items carry no fabricated directional tag
@@ -10,19 +11,25 @@ const impactTag = (impact) => {
   return `<span class="tag ${cls}">${arrow}${label}</span>`;
 };
 
-function countdown(when, now = new Date()) {
-  const ms = when - now;
-  if (ms <= 0) return "now";
-  const days = Math.floor(ms / 86400000);
-  const hours = Math.floor((ms % 86400000) / 3600000);
-  if (days > 0) return `in ${days}d ${hours}h`;
-  const mins = Math.floor((ms % 3600000) / 60000);
-  return `in ${hours}h ${mins}m`;
-}
-
 const fmtWhen = (d) =>
   d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) +
   " · " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+// Both ageing labels on this page live in their own element carrying the raw
+// epoch ms, so the 60 s tick can rewrite the text alone (see stamps.js). The
+// countdown moved to format.untilLabel — it was a byte-for-byte twin of the
+// one in widgets.js.
+const calRows = () => reportCalendar().map((r) => `
+            <div class="cal-item">
+              <div class="what">
+                <span class="name">${esc(r.name)}</span>
+                <span class="src">${esc(r.src)}</span>
+              </div>
+              <div class="when">
+                <span class="date">${fmtWhen(r.when)}</span>
+                <span class="in"${untilAttr(r.when)}>${esc(untilLabel(r.when))}</span>
+              </div>
+            </div>`).join("");
 
 export function render(el) {
   const paint = () => {
@@ -55,7 +62,7 @@ export function render(el) {
               ${impactTag(n.impact)}
               ${n.commodity ? `<span class="tag plain">${esc(n.commodity)}</span>` : ""}
               ${n.region ? `<span class="tag plain">${esc(n.region)}</span>` : ""}
-              <span>${esc(n.src || "—")} · ${newsAgo(n)} ago</span>
+              <span>${esc(n.src || "—")} · <time${tsAttr(n.t)}>${newsAgo(n)}</time> ago</span>
             </div>
           </article>`).join("")}
         </div>
@@ -67,18 +74,7 @@ export function render(el) {
             <h2 id="cal-title">Upcoming releases</h2>
             <span class="panel-note">local time</span>
           </div>
-          <div class="cal-list">
-            ${reportCalendar().map((r) => `
-            <div class="cal-item">
-              <div class="what">
-                <span class="name">${esc(r.name)}</span>
-                <span class="src">${esc(r.src)}</span>
-              </div>
-              <div class="when">
-                <span class="date">${fmtWhen(r.when)}</span>
-                <span class="in">${countdown(r.when)}</span>
-              </div>
-            </div>`).join("")}
+          <div class="cal-list">${calRows()}
           </div>
         </section>
       </div>
@@ -87,11 +83,21 @@ export function render(el) {
   paint();
 
   // Real headlines hydrated (or re-polled) → repaint with LIVE badge + links.
+  // live.js only fires this when the item set actually CHANGED, so re-polling
+  // the same 30 GDELT headlines no longer swaps the page out from under a
+  // reader either.
   window.addEventListener("gf:data", (ev) => {
     if (ev.detail.scope === "news") paint();
   }, { signal: pageSignal() });
-  // 60 s repaint keeps "N min ago" honest on a long-open tab (same staleness
-  // mechanic as the calendar widget). Static innerHTML swap — no motion.
-  const t = setInterval(paint, 60_000);
-  pageSignal()?.addEventListener("abort", () => clearInterval(t));
+
+  // Ages and countdowns stay honest on a long-open tab by rewriting the text
+  // of the stamped nodes only — never the page. Mounted ONCE (not inside
+  // paint) so repaints can't stack intervals; the tick re-queries the live
+  // DOM each time, so it keeps working across repaints. When a release's
+  // countdown reaches zero the calendar list itself is stale — re-render just
+  // that panel, which never disturbs the headline the reader is on.
+  startStamps(el, pageSignal(), () => {
+    const list = el.querySelector(".cal-list");
+    if (list) list.innerHTML = calRows();
+  });
 }

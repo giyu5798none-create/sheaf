@@ -101,6 +101,10 @@ SAFE_FORMATTERS = {
     # format.js — text formatters (escape, or emit only numeric/fixed text)
     "esc", "formatPrice", "formatChange", "formatPct", "formatVolume",
     "eighths", "monthTag", "newsAgo", "arrowSvg", "direction",
+    "agoLabel", "untilLabel",
+    # stamps.js — attribute fragments; both coerce through Number(), so the
+    # only characters they can emit are digits, "-", "." and the fixed quotes.
+    "tsAttr", "untilAttr",
     # components.js — audited markup helpers
     "starBtnHtml", "asOfLine", "tpanelHead", "sessionInfo",
     # radar.js — audited markup helpers (posture UI)

@@ -8,9 +8,10 @@
 import { contracts, bySymbol, dailyBars, categories, spreads, fxPairs, cash, news, reportCalendar, microTicksOn } from "./data.js";
 import { renderCandles } from "./candles.js";
 import { renderTerminalBoard, updateTerminalRow, renderHeatmap, renderTopMovers } from "./components.js";
-import { formatPrice, formatPct, direction, arrowSvg, esc, newsAgo } from "./format.js";
+import { formatPrice, formatPct, direction, arrowSvg, esc, newsAgo, untilLabel } from "./format.js";
 import { isStarred, starredSymbols } from "./watchlist.js";
 import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, dimChip } from "./radar.js";
+import { startStamps, tsAttr, untilAttr } from "./stamps.js";
 
 const icon = (paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${/* safe: fixed path fragments from the WIDGETS table below */ paths}</svg>`;
@@ -57,18 +58,11 @@ const spreadRows = () => spreads.map((s) => {
   </div>`;
 }).join("");
 
+// Stamped time nodes (stamps.js): these two widgets relabel in place on the
+// 60 s tick instead of re-rendering their bodies. untilLabel now comes from
+// format.js — the copy that lived here was identical to news.js's countdown().
 const wireRows = (n = 8) => news.slice(0, n).map((x) => `
-  <div class="wire-row"><time>${newsAgo(x)}</time><p>${esc(x.h)}</p></div>`).join("");
-
-const untilLabel = (when, now = new Date()) => {
-  const ms = when - now;
-  if (ms <= 0) return "now";
-  const d = Math.floor(ms / 86400000);
-  const h = Math.floor((ms % 86400000) / 3600000);
-  if (d > 0) return `in ${d}d ${h}h`;
-  const m = Math.floor((ms % 3600000) / 60000);
-  return `in ${h}h ${m}m`;
-};
+  <div class="wire-row"><time${tsAttr(x.t)}>${newsAgo(x)}</time><p>${esc(x.h)}</p></div>`).join("");
 
 // Watchlist rows — starred symbols with last/chg%; each row opens the contract.
 // bySymbol().filter(Boolean) guards a stored symbol the universe no longer has.
@@ -88,7 +82,7 @@ const calRows = () => reportCalendar().map((r) => `
     <div class="what"><span class="name">${esc(r.name)}</span><span class="src">${esc(r.src)}</span></div>
     <div class="when">
       <span class="date">${r.when.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</span>
-      <span class="in">${esc(untilLabel(r.when))}</span>
+      <span class="in"${untilAttr(r.when)}>${esc(untilLabel(r.when))}</span>
     </div>
   </div>`).join("");
 
@@ -156,7 +150,7 @@ export const WIDGETS = {
           ${contracts.map((c) => `<option value="${esc(c.symbol)}" ${c.symbol === cfg.symbol ? "selected" : ""}>${esc(c.symbol)} · ${esc(c.name)}</option>`).join("")}
         </select>
         <select class="ms-select" data-k="days" aria-label="Range">
-          ${RANGES.map(([k, d]) => `<option value="${d}" ${d === +cfg.days ? "selected" : ""}>${esc(k)}</option>`).join("")}
+          ${RANGES.map(([k, d]) => `<option value="${Number(d)}" ${d === +cfg.days ? "selected" : ""}>${esc(k)}</option>`).join("")}
         </select>
         <span class="ms-live" data-live></span>`;
       const draw = () => {
@@ -308,8 +302,9 @@ export const WIDGETS = {
       window.addEventListener("gf:data", (ev) => {
         if (ev.detail.scope === "news") draw();
       }, { signal: ctx.signal });
-      const t = setInterval(draw, 60_000); // keeps real "N min" ages honest
-      ctx.signal.addEventListener("abort", () => clearInterval(t));
+      // Ages relabel in place — a headline the user is reading (or has
+      // selected) is never swapped out just to move "8 min" to "9 min".
+      startStamps(body(el), ctx.signal);
     },
   },
 
@@ -321,8 +316,9 @@ export const WIDGETS = {
     mount(el, widget, ctx) {
       const draw = () => { body(el).innerHTML = `<div class="cal-list" style="padding:4px 16px 8px">${calRows()}</div>`; };
       draw();
-      const t = setInterval(draw, 60_000);
-      ctx.signal.addEventListener("abort", () => clearInterval(t));
+      // Countdowns relabel in place; a full redraw only when one hits zero and
+      // the list itself needs requerying (same rule as the news page).
+      startStamps(body(el), ctx.signal, draw);
     },
   },
 

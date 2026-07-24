@@ -119,6 +119,11 @@ function hydrateRegion(row) {
   return changed;
 }
 
+// Identity of a rendered list: url when the item has one (real GDELT rows),
+// else the headline (fixtures). Order-sensitive — a reordered wire is a real
+// change a reader should see.
+const newsKey = (items) => items.map((n) => n.url || n.h).join("\n");
+
 // Real GDELT headlines: wholesale splice of the shared array (same reference
 // every consumer holds) so the list is never a fixture/real mix. Empty ≠ live —
 // a reachable backend with no ingested rows keeps fixtures + SIMULATED badge.
@@ -133,6 +138,13 @@ function hydrateNews(rows) {
       impact: null, // hard rule: real items carry NO fabricated directional tag
     };
   });
+  // Most 10-min polls re-serve the exact same headlines, and every gf:data
+  // news event costs its five listeners a full innerHTML swap (news page,
+  // wire widget, dashboard, markets, contract) — mid-read, for nothing.
+  // Same items in the same order ⇒ there is nothing to tell them about.
+  // (Guarded on the mode flip so the first fixtures→real hydration always
+  // lands, whatever the keys look like.)
+  if (dataMode.news === "live" && newsKey(items) === newsKey(news)) return false;
   news.splice(0, news.length, ...items);
   dataMode.news = "live";
   window.dispatchEvent(new CustomEvent("gf:data", { detail: { scope: "news" } }));

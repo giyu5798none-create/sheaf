@@ -3,6 +3,139 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-24 · E2 — Stop the news page destroying focus every 60 seconds
+
+The news page re-rendered itself once a minute — one `innerHTML` swap of the
+whole page — purely to move "38 min ago" to "39 min ago". Every swap threw
+away the reader's text selection and any keyboard focus. On the one page whose
+entire purpose is reading, mid-read DOM destruction on a timer.
+
+**The mechanic now:** a render site stamps the raw epoch ms onto the element
+carrying the label, and a single 60 s tick rewrites *only* that element's
+`textContent`. Nothing else in the DOM is touched, so selection, focus, scroll
+position and open menus all survive.
+
+- **`frontend/src/stamps.js` (new, 60 lines)** — `tsAttr(t)` / `untilAttr(when)`
+  emit the attribute fragments, `paintStamps(root, now)` relabels every
+  `[data-ts]` (past) and `[data-until]` (future) node under a root,
+  `startStamps(root, signal, onExpired)` runs it on the 60 s cadence and dies
+  with the route/widget via the existing signal convention. An element with no
+  attribute is left alone — fixture items carrying a canned "38 min" with no
+  real timestamp have nothing to recompute from, and guessing would be
+  dishonest.
+- **`format.js`** — `agoLabel(t, now)` split out of `newsAgo(n, now)` (which
+  now delegates, so all six existing call sites are byte-identical), and
+  `untilLabel(when, now)` absorbed the countdown that existed **twice**:
+  `news.js countdown()` and `widgets.js untilLabel()` were the same function.
+- **`pages/news.js`** — the age moved into its own `<time>` inside the existing
+  meta span (inline, so no flex-gap shift; no bare `time {}` rule in app.css to
+  disturb it); calendar rows extracted to `calRows()` so the expiry path can
+  re-render that panel alone; `setInterval(paint, 60_000)` replaced by
+  `startStamps`, mounted ONCE outside `paint()` so repaints can't stack
+  intervals.
+- **`live.js`** — `hydrateNews` no longer splices and dispatches on every poll.
+  Most 10-minute polls re-serve the identical 30 headlines, and each `gf:data`
+  news event costs its **five** listeners a full `innerHTML` swap (news page,
+  wire widget, dashboard, markets, contract). Same items in the same order ⇒
+  no dispatch. Order-sensitive on purpose: a reordered wire is a real change a
+  reader should see. Guarded on the mode flip so the first fixtures→real
+  hydration always lands.
+
+**Step 4 was already satisfied:** `pageSignal()`-abort teardown is the house
+convention (radar, dashboard, screener, markets, snd, widgets all use it) and
+news.js already did it. Kept as-is; `startStamps` just rides the same signal.
+
+### Step 5 audit — every `setInterval` under frontend/src
+
+| Site | Shape | Action |
+|---|---|---|
+| `widgets.js` wire + calendar | 60 s **full innerHTML swap**, identical anti-pattern | **fixed** — same stamps tick |
+| `snd.js:152,188` WASDE chip | 60 s swap of a **single chip** — no reading surface | reported, left |
+| `main.js:94` market status | 60 s re-render of the status pill | reported, left |
+| `radar/dashboard/markets/screener` as-of lines | already surgical `textContent` + equality guard | already correct — this *is* the convention |
+| `gate.js` clock, `sim.js` engine, `live.js` pollers | not label repaints | n/a |
+
+**Real defect surfaced, unrelated to the timers:** deleting widgets.js's
+duplicate `untilLabel` turned `check_frontend.py` red on `widgets.js:153`
+(`<option value="${d}">`). That interpolation had only ever passed because the
+deleted function happened to contain the file's sole `const d =` with a safe
+right-hand side — D2's local-composition blessing is **file-scoped by name**,
+so an unrelated function was vouching for it by coincidence. Now
+`${Number(d)}`, safe on its own terms. This is the exact cross-function
+name-collision hazard D2's own header warns about, caught by D2's own lint.
+
+`agoLabel`/`untilLabel`/`tsAttr`/`untilAttr` added to `SAFE_FORMATTERS` — all
+four emit only digits, `-`, `.` and fixed quotes (the two attribute helpers
+coerce through `Number()`).
+
+### Verified live
+
+Backend on :8000 (`--no-proxy-headers`), frontend on :4173, real GDELT feed
+(badge `LIVE · GDELT`, 30 items), throwaway account.
+
+- **Selection + focus, 102 s across two real ticks (13 s, 73 s):** selection
+  text identical, focused link still `document.activeElement`, 30 news items
+  still mounted. A `MutationObserver` over the whole outlet recorded **36
+  mutations per tick — 30 `TIME` + 6 `SPAN.in`, and nothing else**. Zero
+  mutations outside the stamped nodes.
+- **Labels do advance:** a doctored stamp went "1 min" → "2 min" on the tick.
+- **Interval accounting:** `setInterval`/`clearInterval` instrumented, then
+  markets↔news round-tripped 4×: exactly **1** live 60 s interval on the page
+  every pass, **0** after navigating away. No accumulation.
+- **Widgets:** on the desk, all three live 60 s intervals resolve to
+  `startStamps` (2 wire + 1 calendar) — no redraw timers left. Tick at 43 s
+  touched **only `TIME` nodes**; the headline `<p>` and its text node kept
+  object identity, the selection range survived, label advanced 1→2 min.
+- **Identical-payload guard:** `window.fetch` instrumented alongside a
+  window-level `gf:data` counter, then a **real 10-minute poll** was waited out
+  — the `/api/news` request landed at t=398 s, GDELT re-served the same 30
+  headlines, and **zero** news events were dispatched. No listener repainted.
+  (Identity is url-then-headline, so a restated `seendate` on an unchanged URL
+  would not re-broadcast; GDELT does not restate them, and the stamp tick keeps
+  the age honest from the timestamp already rendered.)
+- `errwatch.getErrorSummary()` empty throughout. `check_frontend.py` clean
+  (50 modules, 0 findings). Share bundle rebuilds at **50 modules / 654 KB**,
+  zero raw `import`/`export` leaks.
+
+### The VERIFY block, run literally
+
+Re-run as three separate legs on a fresh page load each, against the live
+GDELT feed, using **real harness input events** rather than scripted state.
+
+One probe stamp per leg was back-dated 30 s so a minute boundary was
+guaranteed to cross inside the 90 s — the real headlines were 13 h+ old, whose
+labels correctly do not change in 90 s. The other 29 labels were rewritten by
+the tick with identical text, which is why only 1 label reads as "changed".
+
+1. **"select a headline's text, wait 90s → selection intact, labels updated."**
+   Selection made with a genuine `left_click_drag` right-to-left across the
+   headline (started in the `h3` outside the `<a>`, the way a reader does it):
+   60 chars, `"ves new crop U. S. soybean export sales - Brownfield Ag News"`.
+   After **100 s**: selection byte-identical, probe label **1 min → 2 min**,
+   30 items still mounted. ✅
+2. **"Tab-focus a headline link, wait 90s → focus intact."** Focus conferred by
+   a genuine mouse click on the link (event trace `mousedown → focusin(A) →
+   mouseup → click`); after **108 s** `document.activeElement` is still the
+   **same node object**, still a headline link, probe label **1 min → 2 min**. ✅
+3. **"Navigate away and back → exactly one interval running (log-count)."**
+   `setInterval`/`clearInterval` wrapped into a live census (the DevTools
+   log-count equivalent, with stack attribution). Five markets↔news round
+   trips: **1** live 60 s interval on the page every pass, **0** while away,
+   **0** after finally leaving. ✅
+
+**Harness limitation, stated plainly:** the preview pane will not drive
+sequential focus — 12 synthetic `Tab` presses never moved `activeElement` off
+the outlet, with 84 tabbable elements present, both before and after the
+viewport was made real. Real *mouse* input does work, so the focus under test
+was conferred by a real click instead of a real Tab; the resulting state (a
+headline link as `activeElement`) is what the tick had to survive, and it is
+identical either way. Two other pane facts worth keeping: the viewport is
+**0×0 until `resize_window` is given explicit width/height** (the `desktop`
+preset does not do it, and at 0×0 `read_page` returns an empty tree,
+`Selection.toString()` returns `""` for valid ranges, and coordinates are
+meaningless); and `javascript_tool` caps at **30 s**, so a 90 s wait has to be
+split across calls.
+
 ## 2026-07-24 · E1 — Decompose data.js (god module) with zero behavior change
 
 `frontend/src/data.js` (543 lines, 26 exports, 21 importers) is now a
