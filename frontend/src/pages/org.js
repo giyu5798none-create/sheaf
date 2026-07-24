@@ -10,13 +10,11 @@
 // subscriptions don't pile up across navigations.
 // Named single-line imports/exports only — the share bundler requires it.
 
+import { esc } from "../format.js";
 import { pageSignal } from "../router.js";
 import { authMode, org, refreshOrg, authedCall, displayName, currentUser, logout } from "../auth.js";
 import { orgStarredSymbols, toggleOrgStar } from "../watchlist.js";
 import { contracts } from "../data.js";
-
-const esc = (s) => String(s ?? "")
-  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const RANK = { member: 0, admin: 1, owner: 2 };
 
@@ -355,16 +353,16 @@ function renderConsole(el, sig, o) {
       let ctrl;
       if (isOwner && !isSelf) {
         ctrl = `
-          <label class="org-vis-hidden" for="org-role-${m.userId}">Role for ${esc(name)}</label>
-          <select class="org-select" id="org-role-${m.userId}" data-role-select data-uid="${m.userId}" data-name="${esc(name)}">
+          <label class="org-vis-hidden" for="org-role-${esc(m.userId)}">Role for ${esc(name)}</label>
+          <select class="org-select" id="org-role-${esc(m.userId)}" data-role-select data-uid="${esc(m.userId)}" data-name="${esc(name)}">
             <option value="member"${m.role === "member" ? " selected" : ""}>Member</option>
             <option value="admin"${m.role === "admin" ? " selected" : ""}>Admin</option>
             <option value="owner">Make owner…</option>
           </select>
-          <button type="button" class="ms-btn" data-remove-uid="${m.userId}" data-name="${esc(name)}">Remove</button>`;
+          <button type="button" class="ms-btn" data-remove-uid="${esc(m.userId)}" data-name="${esc(name)}">Remove</button>`;
       } else if (isAdmin && !isSelf && m.role === "member") {
         ctrl = `<span class="org-role-chip ${esc(m.role)}">${esc(m.role.toUpperCase())}</span>
-          <button type="button" class="ms-btn" data-remove-uid="${m.userId}" data-name="${esc(name)}">Remove</button>`;
+          <button type="button" class="ms-btn" data-remove-uid="${esc(m.userId)}" data-name="${esc(name)}">Remove</button>`;
       } else {
         ctrl = `<span class="org-role-chip ${esc(m.role)}">${esc(m.role.toUpperCase())}</span>`;
       }
@@ -411,7 +409,7 @@ function renderConsole(el, sig, o) {
       <div class="org-transfer" role="group" aria-label="Confirm ownership transfer">
         <p class="org-transfer-msg">Make <strong>${esc(name)}</strong> the owner? You'll become an admin — only the new owner can undo this.</p>
         <div class="org-transfer-actions">
-          <button type="button" class="ms-btn btn-danger armed" data-transfer-confirm data-uid="${uid}">Confirm transfer</button>
+          <button type="button" class="ms-btn btn-danger armed" data-transfer-confirm data-uid="${esc(uid)}">Confirm transfer</button>
           <button type="button" class="ms-btn" data-transfer-cancel>Cancel</button>
         </div>
       </div>`;
@@ -528,7 +526,7 @@ function renderConsole(el, sig, o) {
       if (!invites.length) { invBox.innerHTML = `<p class="sec-sub">No invite codes yet.</p>`; return; }
       const rows = invites.map((iv) => {
         const code = iv.code || "";
-        const used = `${iv.useCount ?? 0}/${iv.maxUses ?? "—"} uses`;
+        const used = `${esc(iv.useCount ?? 0)}/${esc(iv.maxUses ?? "—")} uses`;
         const revoked = iv.revoked ? ` · <span class="org-revoked">revoked</span>` : "";
         return `<div class="org-row org-invite-row" role="listitem">
           <div class="org-row-main">
@@ -660,7 +658,7 @@ function renderConsole(el, sig, o) {
     const me = displayName();
     const rows = desks.map((d) => {
       const canDelete = isAdmin || (d.createdBy && me && d.createdBy === me);
-      const wc = Number.isFinite(d.widgetCount) ? `${d.widgetCount} widget${d.widgetCount === 1 ? "" : "s"}` : "";
+      const wc = Number.isFinite(d.widgetCount) ? `${esc(d.widgetCount)} widget${d.widgetCount === 1 ? "" : "s"}` : "";
       const sub = [wc, d.createdBy ? `by ${esc(d.createdBy)}` : "", `updated ${esc(fmtWhen(d.updatedAt))}`]
         .filter(Boolean).join(" · ");
       return `<div class="org-row" role="listitem">
@@ -669,8 +667,8 @@ function renderConsole(el, sig, o) {
           <span class="org-row-sub">${sub}</span>
         </div>
         <div class="org-row-ctrl">
-          <button type="button" class="ms-btn ms-btn-accent" data-desk-apply="${d.id}">Apply</button>
-          ${canDelete ? `<button type="button" class="ms-btn" data-desk-del="${d.id}" data-name="${esc(d.name)}">Delete</button>` : ""}
+          <button type="button" class="ms-btn ms-btn-accent" data-desk-apply="${esc(d.id)}">Apply</button>
+          ${canDelete ? `<button type="button" class="ms-btn" data-desk-del="${esc(d.id)}" data-name="${esc(d.name)}">Delete</button>` : ""}
         </div>
       </div>`;
     }).join("");

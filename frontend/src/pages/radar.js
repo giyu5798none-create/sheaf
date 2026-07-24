@@ -21,7 +21,7 @@ const radState = { root: "ZC" };
 
 const leanDir = (score) => (score == null ? "na" : score > 0.05 ? "up" : score < -0.05 ? "down" : "flat");
 const tiltDir = (tilt) => (tilt == null ? "flat" : tilt > 11 ? "up" : tilt < -11 ? "down" : "flat");
-const tiltNum = (tilt) => (tilt == null ? "—" : (tilt > 0 ? "+" : "") + tilt);
+const tiltNum = (tilt) => (tilt == null ? "—" : (tilt > 0 ? "+" : "") + esc(tilt));
 
 /* ---------- left: scan-list row ---------- */
 
@@ -29,9 +29,9 @@ function rowHtml(read, selected) {
   const c = read.contract;
   const cmp = read.composite;
   return `
-  <article class="rad-row${selected ? " sel" : ""}" data-root="${read.root}" tabindex="0" role="button" aria-pressed="${selected}" aria-label="${esc(read.name)} — ${esc(cmp.band)} ${tiltNum(cmp.tilt)}">
+  <article class="rad-row${selected ? " sel" : ""}" data-root="${esc(read.root)}" tabindex="0" role="button" aria-pressed="${selected ? "true" : "false"}" aria-label="${esc(read.name)} — ${esc(cmp.band)} ${tiltNum(cmp.tilt)}">
     <div class="rad-row-top">
-      <span class="rad-row-id"><b class="sym">${read.root}</b><span class="rad-row-name">${esc(read.name)}${monthTag(c)}</span></span>
+      <span class="rad-row-id"><b class="sym">${esc(read.root)}</b><span class="rad-row-name">${esc(read.name)}${monthTag(c)}</span></span>
       <span class="rad-row-px"><span class="rad-px" data-f="last">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}" data-f="pct">${formatPct(c.pct)}</span></span>
     </div>
     <div class="rad-row-bot rad-${tiltDir(cmp.tilt)}">
@@ -89,7 +89,7 @@ function focusHtml(read) {
   return `
     <div class="rad-focus-head">
       <div class="rad-focus-lead-col">
-        <span class="rad-focus-id"><b class="sym">${read.root}</b><span class="rad-focus-name">${esc(read.name)}${monthTag(c)}</span></span>
+        <span class="rad-focus-id"><b class="sym">${esc(read.root)}</b><span class="rad-focus-name">${esc(read.name)}${monthTag(c)}</span></span>
         <div class="rad-keystats">
           <span><i>Last</i>${formatPrice(c, c.last)}</span>
           <span class="pct ${direction(c.chg)}"><i>Day</i>${formatPct(c.pct)}</span>

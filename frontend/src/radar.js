@@ -324,15 +324,15 @@ export function tiltMeter(comp, { compact = false } = {}) {
   const d = comp.tilt == null ? "flat" : comp.tilt > 11 ? "up" : comp.tilt < -11 ? "down" : "flat";
   const segs = [-2, -1, 0, 1, 2];
   const active = comp.tilt == null ? null : comp.tilt >= 40 ? 2 : comp.tilt >= 12 ? 1 : comp.tilt <= -40 ? -2 : comp.tilt <= -12 ? -1 : 0;
-  const bar = segs.map((s) => `<span class="rad-seg rad-seg-${s < 0 ? "b" + -s : s > 0 ? "u" + s : "n"}${s === active ? " on" : ""}"></span>`).join("");
+  const bar = segs.map((s) => `<span class="rad-seg rad-seg-${s < 0 ? "b" + -s : s > 0 ? "u" + s : "n"}${s === active ? " on" : ""}"></span>`).join(""); // safe: numeric segment classes
   return `
     <div class="rad-tilt rad-${d}">
       <div class="rad-tilt-row">
         <span class="rad-tilt-band">${esc(comp.band)}</span>
-        <span class="rad-tilt-num">${comp.tilt == null ? "—" : (comp.tilt > 0 ? "+" : "") + comp.tilt}</span>
+        <span class="rad-tilt-num">${comp.tilt == null ? "—" : (comp.tilt > 0 ? "+" : "") + esc(comp.tilt)}</span>
       </div>
-      <div class="rad-tilt-bar" role="img" aria-label="Posture ${esc(comp.band)}, tilt ${comp.tilt == null ? "unavailable" : comp.tilt}, from ${comp.coverage} of ${comp.of} factors">${bar}</div>
-      ${compact ? "" : `<span class="rad-tilt-cov">${comp.coverage} of ${comp.of} factors</span>`}
+      <div class="rad-tilt-bar" role="img" aria-label="Posture ${esc(comp.band)}, tilt ${comp.tilt == null ? "unavailable" : esc(comp.tilt)}, from ${esc(comp.coverage)} of ${esc(comp.of)} factors">${bar}</div>
+      ${compact ? "" : `<span class="rad-tilt-cov">${esc(comp.coverage)} of ${esc(comp.of)} factors</span>`}
     </div>`;
 }
 

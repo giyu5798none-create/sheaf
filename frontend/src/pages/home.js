@@ -4,7 +4,7 @@
 // count-ups, and glow cards survive from the original home page.
 
 import { contracts, bySymbol, reportCalendar, regions } from "../data.js";
-import { formatPrice, formatPct, direction, arrowSvg } from "../format.js";
+import { esc, formatPrice, formatPct, direction, arrowSvg } from "../format.js";
 import { sessionInfo } from "../components.js";
 import { pageSignal } from "../router.js";
 import { mountFieldPulse } from "../fieldpulse.js";
@@ -54,17 +54,17 @@ const TIERS = [
 
 function priceCard(t) {
   return `
-    <article class="price-card${t.featured ? " featured" : ""}" aria-label="${t.tier} plan">
+    <article class="price-card${t.featured ? " featured" : ""}" aria-label="${esc(t.tier)} plan">
       ${t.featured ? `<span class="price-flag">MOST POPULAR</span>` : ""}
       <div class="price-head">
-        <span class="price-tier">${t.tier}</span>
-        <span class="price-amount">${t.price}</span>
-        <span class="price-for">${t.bestFor}</span>
+        <span class="price-tier">${esc(t.tier)}</span>
+        <span class="price-amount">${esc(t.price)}</span>
+        <span class="price-for">${esc(t.bestFor)}</span>
       </div>
       <ul class="price-benefits">
-        ${t.benefits.map(([ok, text]) => `<li>${ok ? CHECK : CROSS}<span>${text}</span></li>`).join("")}
+        ${t.benefits.map(([ok, text]) => `<li>${ok ? CHECK : CROSS}<span>${esc(text)}</span></li>`).join("")}
       </ul>
-      <button type="button" class="price-cta${t.featured ? " primary" : ""}" ${t.contact ? 'data-contact' : t.join ? 'data-join' : 'data-demo'}>${t.cta}</button>
+      <button type="button" class="price-cta${t.featured ? " primary" : ""}" ${t.contact ? 'data-contact' : t.join ? 'data-join' : 'data-demo'}>${esc(t.cta)}</button>
     </article>`;
 }
 
@@ -113,8 +113,8 @@ export function render(el) {
         <div class="brief" role="list" aria-label="Session brief">
           ${sessions.map((s) => `
           <div class="brief-item" role="listitem">
-            <span class="b-label">${s.name} session</span>
-            <span class="b-val">${s.open ? "Open" : "Closed"} · ${s.label}</span>
+            <span class="b-label">${esc(s.name)} session</span>
+            <span class="b-val">${s.open ? "Open" : "Closed"} · ${esc(s.label)}</span>
           </div>`).join("")}
           <div class="brief-item" role="listitem" data-home-corn>
             <span class="b-label">Corn · Dec 26</span>
@@ -150,7 +150,7 @@ export function render(el) {
         <span class="d-icon">${ICONS.board}</span>
         <h2>Markets desk</h2>
         <p>The live board — futures, FX, spreads, cash prices, and the day-change map across every category.</p>
-        <span class="d-stat">Top mover&nbsp;<b>${topMover.symbol}</b>
+        <span class="d-stat">Top mover&nbsp;<b>${esc(topMover.symbol)}</b>
           <span class="${tmDir}" style="display:inline-flex;align-items:center;gap:3px">${arrowSvg(tmDir)}${formatPct(topMover.pct)}</span>
         </span>
       </a>
@@ -159,14 +159,14 @@ export function render(el) {
         <span class="d-icon">${ICONS.news}</span>
         <h2>Intelligence desk</h2>
         <p>Headlines tagged by commodity and impact, beside the report calendar that sets the clock.</p>
-        <span class="d-stat">${nextReport.name}&nbsp;<b>in ${untilShort(nextReport.when)}</b></span>
+        <span class="d-stat">${esc(nextReport.name)}&nbsp;<b>in ${untilShort(nextReport.when)}</b></span>
       </a>
       <a class="desk-card" href="#/weather" data-join>
         ${ICONS.arrow}
         <span class="d-icon">${ICONS.weather}</span>
         <h2>Field desk</h2>
         <p>Real weather anomalies and crop condition across the regions that feed the board.</p>
-        <span class="d-stat">Watching&nbsp;<b>${stressed.name}</b>&nbsp;<span class="down">${stressed.ndvi.toFixed(2)}× NDVI</span></span>
+        <span class="d-stat">Watching&nbsp;<b>${esc(stressed.name)}</b>&nbsp;<span class="down">${stressed.ndvi.toFixed(2)}× NDVI</span></span>
       </a>
       <a class="desk-card" href="#/myspace" data-join>
         ${ICONS.arrow}

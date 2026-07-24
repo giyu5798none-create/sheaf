@@ -1,4 +1,4 @@
-import { formatPrice, formatChange, formatPct, formatVolume, direction, arrowSvg, monthTag } from "./format.js";
+import { esc, formatPrice, formatChange, formatPct, formatVolume, direction, arrowSvg, monthTag } from "./format.js";
 import { sparkline } from "./sparkline.js";
 import { dataMode, liveSymbols, cbotOpenAt, euronextOpenAt, globexOpenAt } from "./data.js";
 import { lastQuotesTime } from "./live.js";
@@ -25,10 +25,10 @@ export function renderStatTiles(el, contracts, symbols) {
     const c = contracts.find((k) => k.symbol === sym);
     const dir = direction(c.chg);
     return `
-    <a class="stat-tile" href="#/contract/${c.symbol}" data-sym="${c.symbol}" aria-label="${c.name}${monthTag(c)}, ${formatPrice(c, c.last)} ${c.unit}, ${formatPct(c.pct)}">
+    <a class="stat-tile" href="#/contract/${esc(c.symbol)}" data-sym="${esc(c.symbol)}" aria-label="${esc(c.name)}${monthTag(c)}, ${formatPrice(c, c.last)} ${esc(c.unit)}, ${formatPct(c.pct)}">
       <div>
-        <p class="label">${c.name}${monthTag(c)} <span class="microlabel">${c.exchange}</span></p>
-        <p class="value">${formatPrice(c, c.last)}<span class="unit">${c.unit}</span></p>
+        <p class="label">${esc(c.name)}${monthTag(c)} <span class="microlabel">${esc(c.exchange)}</span></p>
+        <p class="value">${formatPrice(c, c.last)}<span class="unit">${esc(c.unit)}</span></p>
         <p class="delta ${dir}">${arrowSvg(dir)}${formatChange(c, c.chg)} (${formatPct(c.pct)})</p>
       </div>
       <div class="trend">${sparkline(c.history, dir, { width: 84, height: 40, tone: "muted" })}</div>
@@ -43,10 +43,10 @@ export function renderQuoteBoard(el, contracts, exchanges) {
     const rows = contracts.filter((c) => c.exchange === ex).map((c) => {
       const dir = direction(c.chg);
       return `
-      <tr class="rowlink" data-sym="${c.symbol}">
+      <tr class="rowlink" data-sym="${esc(c.symbol)}">
         <td class="cell-name">
-          <span class="sym"><a href="#/contract/${c.symbol}">${c.symbol}</a></span>
-          <span class="contract">${c.name}${monthTag(c)}${c.unit ? ` · ${c.unit}` : ""}</span>
+          <span class="sym"><a href="#/contract/${esc(c.symbol)}">${esc(c.symbol)}</a></span>
+          <span class="contract">${esc(c.name)}${monthTag(c)}${c.unit ? ` · ${esc(c.unit)}` : ""}</span>
         </td>
         <td data-f="last">${formatPrice(c, c.last)}</td>
         <td class="chg ${dir}" data-f="chg">${formatChange(c, c.chg)}</td>
@@ -56,7 +56,7 @@ export function renderQuoteBoard(el, contracts, exchanges) {
         <td>${formatVolume(c.oi)}</td>
       </tr>`;
     }).join("");
-    return `<tr class="group-row"><td colspan="7">${ex}</td></tr>${rows}`;
+    return `<tr class="group-row"><td colspan="7">${esc(ex)}</td></tr>${rows}`;
   }).join("");
 
   el.innerHTML = `
@@ -110,7 +110,7 @@ const STAR_PATH = "m12 3.6 2.5 5.06 5.6.82-4.05 3.95.96 5.57L12 16.37 6.99 19l.9
 // aria-pressed. Shared by the board, the screener, and the contract hero.
 export function starBtnHtml(sym, extra = "") {
   const on = isStarred(sym);
-  return `<button type="button" class="star-btn${on ? " starred" : ""}${extra ? " " + extra : ""}" data-star="${sym}" aria-label="Star ${sym}" aria-pressed="${on}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR_PATH}"/></svg></button>`;
+  return `<button type="button" class="star-btn${on ? " starred" : ""}${extra ? " " + esc(extra) : ""}" data-star="${esc(sym)}" aria-label="Star ${esc(sym)}" aria-pressed="${on ? "true" : "false"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR_PATH}"/></svg></button>`;
 }
 
 // Repaint every star under root in place (class + aria-pressed) — the cheap
@@ -207,11 +207,11 @@ export function renderTerminalBoard(el, contracts, groupList, opts = {}) {
     // inner symbol anchor keeps pointer/middle-click semantics but leaves the
     // tab order (tabindex="-1") so each row is exactly one stop.
     return `
-      <tr class="rowlink" data-sym="${c.symbol}" tabindex="0" role="link">
+      <tr class="rowlink" data-sym="${esc(c.symbol)}" tabindex="0" role="link">
         ${star ? `<td class="cell-star">${starBtnHtml(c.symbol)}</td>` : ""}
         <td class="cell-name">
-          <span class="sym"><a href="#/contract/${c.symbol}" tabindex="-1">${c.symbol}</a></span>
-          <span class="contract">${c.name}${monthTag(c)}<i class="sim-tag" data-f="simtag" title="Simulated — no free licensed feed for this market."${simRow ? "" : " hidden"}>SIM</i></span>
+          <span class="sym"><a href="#/contract/${esc(c.symbol)}" tabindex="-1">${esc(c.symbol)}</a></span>
+          <span class="contract">${esc(c.name)}${monthTag(c)}<i class="sim-tag" data-f="simtag" title="Simulated — no free licensed feed for this market."${simRow ? "" : " hidden"}>SIM</i></span>
         </td>
         <td data-f="last"><b>${formatPrice(c, c.last)}</b></td>
         <td>${chgFill(c, dir)}</td>
@@ -232,7 +232,7 @@ export function renderTerminalBoard(el, contracts, groupList, opts = {}) {
     : groupList.map((g) => {
         const members = contracts.filter((c) => byGroup(c) === g);
         const rows = (sortable ? applySort(members) : members).map(rowHtml).join("");
-        return rows ? `<tr class="group-row"><td colspan="${nCols}">${g}</td></tr>${rows}` : "";
+        return rows ? `<tr class="group-row"><td colspan="${nCols}">${esc(g)}</td></tr>${rows}` : "";
       }).join("");
 
   const IND_TITLE = ` title="Indicative — derived from last ± one tick; delayed feeds carry no order book."`;
@@ -240,13 +240,13 @@ export function renderTerminalBoard(el, contracts, groupList, opts = {}) {
   // live rows show "—" by design. Explain once at the header instead of
   // faking numbers or littering every cell.
   const OI_TITLE = ` title="Open interest is not provided by the delayed feed for continuous contracts — those rows show a dash. Euronext sim rows model it."`;
-  const plainTh = (label, title = "") => `<th scope="col"${title}>${label}</th>`;
+  const plainTh = (label, title = "") => `<th scope="col"${/* safe: fixed attr fragment from local consts */ title}>${esc(label)}</th>`;
   const th = (key, label, thTitle = "") => {
     if (!sortable) return plainTh(label, thTitle);
     const active = boardSort.key === key && boardSort.dir;
     const ariaSort = active ? ` aria-sort="${boardSort.dir === "asc" ? "ascending" : "descending"}"` : "";
     const ind = active ? `<span class="sort-ind" aria-hidden="true">${boardSort.dir === "asc" ? "▲" : "▼"}</span>` : "";
-    return `<th scope="col"${thTitle}${ariaSort}><button type="button" class="th-sort" data-sort="${key}" title="Sort by ${label} (cycles high → low → off)">${label}${ind}</button></th>`;
+    return `<th scope="col"${/* safe: fixed attr fragment from local consts */ thTitle}${ariaSort}><button type="button" class="th-sort" data-sort="${esc(key)}" title="Sort by ${esc(label)} (cycles high → low → off)">${esc(label)}${ind}</button></th>`;
   };
 
   el.innerHTML = `
@@ -329,8 +329,8 @@ export function renderTopMovers(el, contracts) {
   const item = (c) => {
     const dir = direction(c.chg);
     return `
-    <a class="mover" href="#/contract/${c.symbol}">
-      <div class="who"><span class="sym">${c.symbol}</span><span class="name">${c.name}${monthTag(c)}</span></div>
+    <a class="mover" href="#/contract/${esc(c.symbol)}">
+      <div class="who"><span class="sym">${esc(c.symbol)}</span><span class="name">${esc(c.name)}${monthTag(c)}</span></div>
       <div class="move ${dir}">${arrowSvg(dir)}${formatPct(c.pct)}</div>
     </a>`;
   };
@@ -382,10 +382,10 @@ export function renderHeatmap(el, contracts) {
     }
     const ink = luminance(fill) > 0.35 ? "#16241c" : "#f2f5ef";
     return `
-    <a class="tile" style="background:rgb(${fill.join(",")});color:${ink}" href="#/contract/${c.symbol}"
-       aria-label="${c.name}${monthTag(c)}: ${formatPct(c.pct)}"
-       title="${c.name}${monthTag(c)} — ${formatChange(c, c.chg)} (${formatPct(c.pct)})">
-      <span class="t-sym">${c.symbol}</span>
+    <a class="tile" style="background:rgb(${/* safe: numeric rgb triple */ fill.join(",")});color:${ink}" href="#/contract/${esc(c.symbol)}"
+       aria-label="${esc(c.name)}${monthTag(c)}: ${formatPct(c.pct)}"
+       title="${esc(c.name)}${monthTag(c)} — ${formatChange(c, c.chg)} (${formatPct(c.pct)})">
+      <span class="t-sym">${esc(c.symbol)}</span>
       <span class="t-pct">${formatPct(c.pct)}</span>
     </a>`;
   }).join("")}</div>`;
@@ -435,10 +435,10 @@ export function sessionInfo(now = new Date()) {
 
 export function renderMarketStatus(el) {
   el.innerHTML = sessionInfo().map((c) => `
-    <span class="status-chip ${c.open ? "open" : ""}" title="${c.name} ${c.open ? "session open" : "session closed"}, ${c.label}">
-      <span class="dot" aria-hidden="true"></span>${c.name}
+    <span class="status-chip ${c.open ? "open" : ""}" title="${esc(c.name)} ${c.open ? "session open" : "session closed"}, ${esc(c.label)}">
+      <span class="dot" aria-hidden="true"></span>${esc(c.name)}
       <span class="state">${c.open ? "Open" : "Closed"}</span>
-      <span class="until">· ${c.label}</span>
+      <span class="until">· ${esc(c.label)}</span>
     </span>`).join("");
 }
 
@@ -447,8 +447,8 @@ export function renderMarketStatus(el) {
 function tickerItem(c) {
   const dir = direction(c.chg);
   return `
-  <a class="tick-item" href="#/contract/${c.symbol}" data-tick="${c.symbol}">
-    <span class="ti-sym">${c.symbol}</span>
+  <a class="tick-item" href="#/contract/${esc(c.symbol)}" data-tick="${esc(c.symbol)}">
+    <span class="ti-sym">${esc(c.symbol)}</span>
     <span class="ti-last">${formatPrice(c, c.last)}</span>
     <span class="ti-chg ${dir}">${arrowSvg(dir)}${formatPct(c.pct)}</span>
   </a>`;

@@ -1,3 +1,4 @@
+import { esc } from "../format.js";
 import { regions, dataMode, regionStatus } from "../data.js";
 import { pageSignal } from "../router.js";
 
@@ -11,7 +12,7 @@ function anomBar(value, max, colorVar) {
   return `
     <div class="anom-track" aria-hidden="true">
       <span class="a-mid"></span>
-      <span class="a-fill" style="left:${left}%;width:${wPct}%;background:var(${colorVar})"></span>
+      <span class="a-fill" style="left:${left}%;width:${wPct}%;background:var(${esc(colorVar)})"></span>
     </div>`;
 }
 
@@ -20,15 +21,15 @@ function anomBar(value, max, colorVar) {
 function statusTag(r) {
   const s = regionStatus(r.tempAnom, r.precipAnom);
   const cls = s === "Stressed" ? "bear" : s === "Watch" ? "neutral" : "plain";
-  return `<span class="tag ${cls}" title="Derived from the temperature and precipitation anomalies shown below">${s}</span>`;
+  return `<span class="tag ${cls}" title="Derived from the temperature and precipitation anomalies shown below">${esc(s)}</span>`;
 }
 
 // NASS crop-condition line — only shown for US regions when a real reading exists.
 function conditionLine(c) {
   if (!c || c.pctGE == null) return "";
   const crop = (c.commodity || "").toLowerCase();
-  return `<p class="r-condition"><b>${c.pctGE}%</b> good/excellent
-    <span>· ${c.state} ${crop} · NASS wk ${c.week}</span></p>`;
+  return `<p class="r-condition"><b>${esc(c.pctGE)}%</b> good/excellent
+    <span>· ${esc(c.state)} ${esc(crop)} · NASS wk ${esc(c.week)}</span></p>`;
 }
 
 function card(r) {
@@ -36,11 +37,11 @@ function card(r) {
     ? "Real temp &amp; rainfall anomalies (Open-Meteo vs NASA POWER normals)."
     : "Simulated anomalies.";
   return `
-    <article class="region-card" aria-label="${r.name}">
+    <article class="region-card" aria-label="${esc(r.name)}">
       <div class="r-head">
         <div>
-          <h2 class="r-name">${r.name}</h2>
-          <span class="r-crop">${r.crop}</span>
+          <h2 class="r-name">${esc(r.name)}</h2>
+          <span class="r-crop">${esc(r.crop)}</span>
         </div>
         ${statusTag(r)}
       </div>
@@ -53,7 +54,7 @@ function card(r) {
         <div class="anom-row">
           <span class="a-label">Precip anomaly</span>
           ${anomBar(r.precipAnom, 50, r.precipAnom < 0 ? "--down-mark" : "--up-mark")}
-          <span class="a-val">${r.precipAnom > 0 ? "+" : ""}${r.precipAnom}%</span>
+          <span class="a-val">${r.precipAnom > 0 ? "+" : ""}${esc(r.precipAnom)}%</span>
         </div>
         <div class="anom-row">
           <span class="a-label">NDVI vs 5-yr <i class="sim-tag">sim</i></span>
@@ -62,7 +63,7 @@ function card(r) {
         </div>
       </div>
       ${conditionLine(r.condition)}
-      <p class="panel-note" style="margin:0" title="Static commentary — not derived from the live anomalies"><i class="sim-tag" style="margin-left:0;margin-right:4px">desk note</i>${r.note}</p>
+      <p class="panel-note" style="margin:0" title="Static commentary — not derived from the live anomalies"><i class="sim-tag" style="margin-left:0;margin-right:4px">desk note</i>${esc(r.note)}</p>
     </article>`;
 }
 

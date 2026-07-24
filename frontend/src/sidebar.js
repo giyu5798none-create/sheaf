@@ -33,8 +33,8 @@ export function initSidebar() {
     const page = document.documentElement.dataset.page;
     const active = page === "contract" ? "markets" : page;
     nav.innerHTML = PAGES.map((p) => `
-      <a class="gf-sb-link" href="${p.hash}" data-route="${p.route}"${p.route === active ? ' aria-current="page"' : ""} title="${esc(p.label)}">
-        <span class="gf-sb-ico">${p.icon}</span>
+      <a class="gf-sb-link" href="${esc(p.hash)}" data-route="${esc(p.route)}"${p.route === active ? ' aria-current="page"' : ""} title="${esc(p.label)}">
+        <span class="gf-sb-ico">${/* safe: fixed in-repo svg from nav.js PAGES */ p.icon}</span>
         <span class="gf-sb-label">${esc(p.label)}</span>
         ${p.pro ? `<span class="gf-sb-pro gf-sb-label">${proBadge()}</span>` : ""}
       </a>`).join("");
@@ -55,7 +55,7 @@ export function initSidebar() {
     const onTrial = trialActive();
     // Chip follows the EFFECTIVE tier (an expired trial reads FREE even though
     // users.tier still says pro); an active trial wears its countdown.
-    const chip = deskPro ? "PRO · DESK" : onTrial ? `PRO · trial · ${trialDaysLeft()}d left` : eff.toUpperCase();
+    const chip = deskPro ? "PRO · DESK" : onTrial ? `PRO · trial · ${esc(trialDaysLeft())}d left` : esc(eff.toUpperCase());
     const chipClass = eff === "pro" ? "pro" : "free";
     foot.innerHTML = `
       <button type="button" class="gf-sb-acct" id="gf-acct-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
@@ -79,7 +79,7 @@ export function initSidebar() {
           : deskPro
             ? `<div class="acct-proline">Pro · included with ${esc(org()?.name ?? "your organization")}</div>`
             : onTrial
-              ? `<div class="acct-proline">Pro trial — ${trialDaysLeft()}d left</div>
+              ? `<div class="acct-proline">Pro trial — ${esc(trialDaysLeft())}d left</div>
                  <button type="button" role="menuitem" data-acct="cancel">Cancel Pro trial</button>`
               : `<div class="acct-proline">Pro active</div>
                  <button type="button" role="menuitem" data-acct="cancel">Cancel Pro</button>`}
@@ -110,7 +110,7 @@ export function initSidebar() {
   // Selecting a page (or brand) closes the drawer on mobile.
   sidebar.addEventListener("click", (ev) => { if (ev.target.closest("a[href]")) closeDrawer(); });
 
-  window.addEventListener("gf:auth", () => { paintNav(); paintFoot(); });
+  window.addEventListener("gf:auth", () => { paintNav(); paintFoot(); }); // safe: boot singleton — initSidebar runs once, after bootAuth (B1 review)
   paintNav();
   paintFoot();
 }

@@ -27,7 +27,7 @@ const smaOn = new Set();
 // series). Parsed at local midnight so the printed day never shifts by TZ.
 function cotDate(iso, withYear) {
   const d = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(+d)) return iso;
+  if (Number.isNaN(+d)) return esc(iso); // iso is server data
   return d.toLocaleDateString("en-US", withYear ? { month: "short", year: "numeric" } : { month: "short", day: "numeric" });
 }
 
@@ -68,7 +68,7 @@ const alertPanelHtml = (c) => {
                   <button type="button" data-op="above" aria-pressed="true">Above</button>
                   <button type="button" data-op="below" aria-pressed="false">Below</button>
                 </div>
-                <input type="number" name="threshold" step="${c.tick}" value="${c.last}" required aria-label="Price level" />
+                <input type="number" name="threshold" step="${esc(c.tick)}" value="${esc(c.last)}" required aria-label="Price level" />
               </div>
               <div class="al-line"><span class="al-hint"></span><button type="submit" class="btn-gold al-arm" id="alert-arm-btn">Arm alert</button></div>
               <p class="al-err" hidden></p>
@@ -84,8 +84,8 @@ const alertPanelHtml = (c) => {
 // chart (candles + SMA + crosshair + PNG) stays free above this row.
 function advToolsHtml(pro, st) {
   const dis = pro ? "" : ` disabled aria-disabled="true"`;
-  const indBtn = (id, label, on) => `<button type="button" class="ct-btn" data-ind="${id}" aria-pressed="${on}"${dis}>${label}</button>`;
-  const toolBtn = (id, label, on) => `<button type="button" class="ct-btn dt-btn" data-tool="${id}" aria-pressed="${on}"${dis}>${label}</button>`;
+  const indBtn = (id, label, on) => `<button type="button" class="ct-btn" data-ind="${esc(id)}" aria-pressed="${on ? "true" : "false"}"${/* safe: fixed disabled-attr fragment */ dis}>${esc(label)}</button>`;
+  const toolBtn = (id, label, on) => `<button type="button" class="ct-btn dt-btn" data-tool="${esc(id)}" aria-pressed="${on ? "true" : "false"}"${/* safe: fixed disabled-attr fragment */ dis}>${esc(label)}</button>`;
   return `
         <div class="chart-tools chart-tools-adv${pro ? "" : " is-locked"}" id="chart-tools-adv" role="group" aria-label="Advanced chart tools (Pro)">
           <span class="cta-cluster" id="ind-group" role="group" aria-label="Indicators">
@@ -117,7 +117,7 @@ const intelHtml = (related) => related.length ? related.map((n) => `
 // only channel. Wired to the parallel org store in watchlist.js.
 function deskChipHtml(sym) {
   const on = isOrgStarred(sym);
-  return `<button type="button" class="qh-desk-chip${on ? " on" : ""}" data-desk-chip="${sym}" aria-pressed="${on}" aria-label="Toggle ${sym} on the shared desk list">${on ? "✓ On desk list" : "+ Add to desk list"}</button>`;
+  return `<button type="button" class="qh-desk-chip${on ? " on" : ""}" data-desk-chip="${esc(sym)}" aria-pressed="${on ? "true" : "false"}" aria-label="Toggle ${esc(sym)} on the shared desk list">${on ? "✓ On desk list" : "+ Add to desk list"}</button>`;
 }
 
 export function render(el, { symbol }) {
@@ -158,13 +158,13 @@ export function render(el, { symbol }) {
     <nav class="crumbs" aria-label="Breadcrumb">
       <a href="#/markets">Markets</a>
       <span aria-hidden="true">/</span>
-      <span>${c.symbol} · ${c.name}</span>
+      <span>${esc(c.symbol)} · ${esc(c.name)}</span>
       <div class="pager">
-        <a href="#/contract/${prev.symbol}" aria-label="Previous contract, ${prev.name}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>${prev.symbol}
+        <a href="#/contract/${esc(prev.symbol)}" aria-label="Previous contract, ${esc(prev.name)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>${esc(prev.symbol)}
         </a>
-        <a href="#/contract/${next.symbol}" aria-label="Next contract, ${next.name}">
-          ${next.symbol}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        <a href="#/contract/${esc(next.symbol)}" aria-label="Next contract, ${esc(next.name)}">
+          ${esc(next.symbol)}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </a>
       </div>
     </nav>
@@ -175,11 +175,11 @@ export function render(el, { symbol }) {
         <div class="panel-head">
           <h2 id="chart-title">Daily price</h2>
           <div class="seg" id="range-seg" role="group" aria-label="Chart range">
-            ${RANGES.map((r) => `<button type="button" data-days="${r.days}" aria-pressed="${r.days === curDays}">${r.key}</button>`).join("")}
+            ${RANGES.map((r) => `<button type="button" data-days="${esc(r.days)}" aria-pressed="${r.days === curDays}">${esc(r.key)}</button>`).join("")}
           </div>
         </div>
         <div class="chart-tools" id="chart-tools" role="group" aria-label="Chart tools">
-          ${SMA_PERIODS.map((n) => `<button type="button" class="ct-btn" data-sma="${n}" aria-pressed="${smaOn.has(n)}">SMA ${n}</button>`).join("")}
+          ${SMA_PERIODS.map((n) => `<button type="button" class="ct-btn" data-sma="${esc(n)}" aria-pressed="${smaOn.has(n) ? "true" : "false"}">SMA ${esc(n)}</button>`).join("")}
           <button type="button" class="ct-btn ct-right" id="fs-btn" aria-pressed="false">⛶ Fullscreen</button>
           <button type="button" class="ct-btn" id="png-btn" aria-label="Download chart as PNG">PNG</button>
         </div>
@@ -214,10 +214,10 @@ ${advToolsHtml(pro, { sub: subgraph, bands: bandsOn })}
       </div>
 
       <div class="side-col">
-        <section class="quote-hero" aria-label="${c.name} quote">
-          <span class="microlabel">${c.exchange}${c.month ? ` · ${c.month} contract` : " · continuous front month"}</span>
-          <p class="qh-name">${c.name}${isLoggedIn() ? starBtnHtml(c.symbol, "qh-star") : ""}${org() ? deskChipHtml(c.symbol) : ""}</p>
-          <p class="qh-price" data-live-price>${formatPrice(c, c.last)}<span class="qh-unit">${c.unit}</span></p>
+        <section class="quote-hero" aria-label="${esc(c.name)} quote">
+          <span class="microlabel">${esc(c.exchange)}${c.month ? ` · ${esc(c.month)} contract` : " · continuous front month"}</span>
+          <p class="qh-name">${esc(c.name)}${isLoggedIn() ? starBtnHtml(c.symbol, "qh-star") : ""}${org() ? deskChipHtml(c.symbol) : ""}</p>
+          <p class="qh-price" data-live-price>${formatPrice(c, c.last)}<span class="qh-unit">${esc(c.unit)}</span></p>
           <div class="qh-meta">
             <span class="pill ${dir === "up" ? "pill-up" : dir === "down" ? "pill-down" : "pill-glass"}" data-live-pill>${arrowSvg(dir)}${formatChange(c, c.chg)} · ${formatPct(c.pct)}</span>
             <span class="pill pill-glass">Prev settle ${formatPrice(c, c.prevSettle)}</span>
@@ -227,13 +227,13 @@ ${alertPanelHtml(c)}
         <section class="panel" aria-labelledby="spec-title">
           <div class="panel-head"><h2 id="spec-title">Contract specs</h2></div>
           <dl class="spec-list">
-            <div class="spec-row"><dt>Exchange</dt><dd>${c.exchange}</dd></div>
-            <div class="spec-row"><dt>Delivery month</dt><dd>${c.month || "— (continuous front month)"}</dd></div>
-            ${spec ? `<div class="spec-row"><dt>Contract size</dt><dd>${spec.size}</dd></div>` : ""}
-            <div class="spec-row"><dt>Quote unit</dt><dd>${c.unit}</dd></div>
-            <div class="spec-row"><dt>Minimum tick</dt><dd>${c.tick} ${c.unit.includes("¢") ? "¢" : c.unit.replace(/^[^A-Za-z€$]+/, "")}</dd></div>
-            ${spec ? `<div class="spec-row"><dt>Tick value</dt><dd>${spec.tickValue}</dd></div>
-            <div class="spec-row"><dt>Trading hours</dt><dd>${spec.hours}</dd></div>` : ""}
+            <div class="spec-row"><dt>Exchange</dt><dd>${esc(c.exchange)}</dd></div>
+            <div class="spec-row"><dt>Delivery month</dt><dd>${c.month ? esc(c.month) : "— (continuous front month)"}</dd></div>
+            ${spec ? `<div class="spec-row"><dt>Contract size</dt><dd>${esc(spec.size)}</dd></div>` : ""}
+            <div class="spec-row"><dt>Quote unit</dt><dd>${esc(c.unit)}</dd></div>
+            <div class="spec-row"><dt>Minimum tick</dt><dd>${esc(c.tick)} ${c.unit.includes("¢") ? "¢" : esc(c.unit.replace(/^[^A-Za-z€$]+/, ""))}</dd></div>
+            ${spec ? `<div class="spec-row"><dt>Tick value</dt><dd>${esc(spec.tickValue)}</dd></div>
+            <div class="spec-row"><dt>Trading hours</dt><dd>${esc(spec.hours)}</dd></div>` : ""}
             <div class="spec-row"><dt>Day volume</dt><dd>${formatVolume(c.volume)}</dd></div>
             <div class="spec-row"><dt>Open interest</dt><dd>${formatVolume(c.oi)}</dd></div>
           </dl>
@@ -429,7 +429,8 @@ ${alertPanelHtml(c)}
       <circle cx="${px(i).toFixed(1)}" cy="${py(p.last).toFixed(1)}" r="3" fill="var(--accent-strong)"/>
       <text x="${px(i).toFixed(1)}" y="${(py(p.last) - 12).toFixed(1)}" font-size="10.5" fill="var(--text-secondary)" text-anchor="middle" font-family="var(--font-num)">${formatPrice(c, p.last)}</text>
       <text x="${px(i).toFixed(1)}" y="${h - 8}" font-size="11" fill="var(--text-muted)" text-anchor="middle" font-family="var(--font-num)">${esc(p.label || p.symbol)}</text>`).join("");
-    const summary = `Forward curve for ${c.symbol}: ${pts.map((p) => `${esc(p.label || p.symbol)} ${formatPrice(c, p.last)}`).join(", ")} — ${carry ? "carry (back months above front)" : "inverted (back months below front)"}.`;
+    const summary = `Forward curve for ${esc(c.symbol)}: ${pts.map((p) => `${esc(p.label || p.symbol)} ${formatPrice(c, p.last)}`).join(", ")} — ${carry ? "carry (back months above front)" : "inverted (back months below front)"}.`;
+    // safe: numeric curve geometry composing the audited nodes/summary above
     el.querySelector("#curve-chart").innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${summary}">
         <line x1="${pad.left}" x2="${w - pad.right}" y1="${(pad.top + ih).toFixed(1)}" y2="${(pad.top + ih).toFixed(1)}" stroke="var(--gridline)" stroke-width="1"/>
@@ -456,7 +457,8 @@ ${alertPanelHtml(c)}
     const line = vals.map((v, i) => `${i === 0 ? "M" : "L"}${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join(" ");
     const area = `${line} L${px(vals.length - 1).toFixed(1)} ${py(0).toFixed(1)} L${px(0).toFixed(1)} ${py(0).toFixed(1)} Z`;
     const ex = px(vals.length - 1).toFixed(1), ey = py(latest.mmNet).toFixed(1);
-    const summary = `Managed money net position in ${c.symbol} futures, ${series.length} weekly CFTC reports from ${cotDate(series[0].date, true)}: latest ${netLabel(latest.mmNet)} contracts on ${cotDate(latest.date)}.`;
+    const summary = `Managed money net position in ${esc(c.symbol)} futures, ${series.length} weekly CFTC reports from ${cotDate(series[0].date, true)}: latest ${netLabel(latest.mmNet)} contracts on ${cotDate(latest.date)}.`;
+    // safe: numeric COT geometry composing the audited labels/summary above
     el.querySelector("#cot-chart").innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${summary}">
         <path d="${area}" fill="var(--accent-soft)"/>
@@ -521,9 +523,9 @@ ${alertPanelHtml(c)}
       const sim = liveSymbols.has(c.symbol) ? "" : " · SIM";
       armedList.innerHTML = alertsFor(c.symbol).filter((a) => a.active).map((a) => `
         <div class="alert-row">
-          <span class="a-sym">${c.symbol}${sim}</span>
-          <span>${a.op} ${formatPrice(c, a.threshold)}</span>
-          <button type="button" data-del="${a.id}" aria-label="Remove alert ${a.op} ${formatPrice(c, a.threshold)}">×</button>
+          <span class="a-sym">${esc(c.symbol)}${sim}</span>
+          <span>${esc(a.op)} ${formatPrice(c, a.threshold)}</span>
+          <button type="button" data-del="${esc(a.id)}" aria-label="Remove alert ${esc(a.op)} ${formatPrice(c, a.threshold)}">×</button>
         </div>`).join("");
     };
     alertForm.addEventListener("click", (ev) => {
@@ -578,7 +580,7 @@ ${alertPanelHtml(c)}
     const d = direction(c.chg);
     const hp = el.querySelector("[data-live-price]");
     if (!hp) return;
-    hp.innerHTML = `${formatPrice(c, c.last)}<span class="qh-unit">${c.unit}</span>`;
+    hp.innerHTML = `${formatPrice(c, c.last)}<span class="qh-unit">${esc(c.unit)}</span>`;
     const pill = el.querySelector("[data-live-pill]");
     pill.className = `pill ${d === "up" ? "pill-up" : d === "down" ? "pill-down" : "pill-glass"}`;
     pill.innerHTML = `${arrowSvg(d)}${formatChange(c, c.chg)} · ${formatPct(c.pct)}`;

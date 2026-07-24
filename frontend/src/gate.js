@@ -11,7 +11,7 @@
 // Esc, aria-modal + inert on the app, reduced-motion static variant, teardown.
 
 import { bySymbol } from "./data.js";
-import { formatPrice } from "./format.js";
+import { esc, formatPrice } from "./format.js";
 import { mountGlobe } from "./globe.js";
 
 const GATE_KEY = "grainflow-gate-seen";
@@ -83,7 +83,7 @@ export function mountGate() {
 
     <header class="gate-chrome gate-top">
       <span class="gate-wordmark">SHEAF ▸ TERMINAL v2.4</span>
-      <span class="gate-clock" aria-hidden="true">${fmtClock()}</span>
+      <span class="gate-clock" aria-hidden="true">${esc(fmtClock())}</span>
     </header>
 
     <div class="gate-hero">
@@ -115,7 +115,7 @@ export function mountGate() {
       <div class="gate-quotes" aria-hidden="true">
         ${QUOTE_SYMS.map((s) => {
           const c = bySymbol(s);
-          return `<span class="gq" data-gq="${s}"><b>${c.symbol}</b> ${c.month ? c.month.replace(" ", "").toUpperCase() + " " : ""}${formatPrice(c, c.prevSettle)} <i class="gq-tag">IND</i></span>`;
+          return `<span class="gq" data-gq="${esc(s)}"><b>${esc(c.symbol)}</b> ${c.month ? esc(c.month.replace(" ", "").toUpperCase()) + " " : ""}${formatPrice(c, c.prevSettle)} <i class="gq-tag">IND</i></span>`;
         }).join("")}
       </div>
       <button type="button" class="gate-skip">SKIP ▸</button>

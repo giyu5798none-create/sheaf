@@ -4,7 +4,7 @@
 // state), label, optional `pro` flag (renders a PRO badge), and an inline
 // lucide-style icon for the collapsed rail. Named single-line exports — bundler.
 
-const ic = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ic = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${/* safe: fixed path fragments from PAGES below */ p}</svg>`;
 
 export const PAGES = [
   { hash: "#/home", route: "home", label: "Home", icon: ic(`<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>`) },

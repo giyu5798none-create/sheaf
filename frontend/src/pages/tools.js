@@ -47,7 +47,7 @@ const BASIS_MAP = {
 function optionList(syms, sel) {
   return syms.map((s) => {
     const c = HEDGE_CONTRACTS[s];
-    return `<option value="${s}"${s === sel ? " selected" : ""}>${s} · ${esc(c.name)}</option>`;
+    return `<option value="${esc(s)}"${s === sel ? " selected" : ""}>${esc(s)} · ${esc(c.name)}</option>`;
   }).join("");
 }
 
@@ -55,10 +55,10 @@ function optionList(syms, sel) {
 function numField(id, label, hint, attrs = "") {
   return `
     <div class="tf-field">
-      <label for="${id}">${label}</label>
-      <input class="tf-num" id="${id}" type="number" inputmode="decimal" autocomplete="off"
-        aria-describedby="${id}-hint" ${attrs}>
-      <p class="tf-hint" id="${id}-hint">${hint}</p>
+      <label for="${esc(id)}">${esc(label)}</label>
+      <input class="tf-num" id="${esc(id)}" type="number" inputmode="decimal" autocomplete="off"
+        aria-describedby="${esc(id)}-hint" ${/* safe: fixed attr fragment from in-file callers */ attrs}>
+      <p class="tf-hint" id="${esc(id)}-hint">${esc(hint)}</p>
     </div>`;
 }
 
@@ -181,7 +181,7 @@ export function render(el) {
       basisVal = cashVal;
       if (isNum(futLast)) {
         cashOut = `${fmt(futLast + cashVal, 1)} ${unit}`;
-        refOut = `${map.sym} ${fmt(futLast, 1)}`;
+        refOut = `${esc(map.sym)} ${fmt(futLast, 1)}`;
         note = "cash implied from quoted basis";
       }
     } else if (map.kind === "eurt") {
@@ -189,7 +189,7 @@ export function render(el) {
       cashOut = `${fmt(cashVal, 2)} ${unit}`;
       if (isNum(futLast)) {
         basisVal = cashVal - futLast;
-        refOut = `${map.sym} ${fmt(futLast, 2)}`;
+        refOut = `${esc(map.sym)} ${fmt(futLast, 2)}`;
       }
     } else if (map.kind === "usdt_from_cents") {
       unit = "$/t";
@@ -197,8 +197,8 @@ export function render(el) {
       const futUsdT = centsPerBuToUsdPerTonne(futLast, BU_PER_TONNE.wheat);
       if (isNum(futUsdT)) {
         basisVal = cashVal - futUsdT;
-        refOut = `${map.sym} ${fmt(futUsdT, 2)} $/t`;
-        note = `${map.sym} ¢/bu × ${BU_PER_TONNE.wheat} → $/t`;
+        refOut = `${esc(map.sym)} ${fmt(futUsdT, 2)} $/t`;
+        note = `${esc(map.sym)} ¢/bu × ${BU_PER_TONNE.wheat} → $/t`;
       }
     }
 
@@ -235,10 +235,10 @@ export function render(el) {
     const rev = revenuePerAcre(fut ? fut.last : null, b, y);
     if (isNum(rev) && isNum(cost)) {
       const net = rev - cost;
-      beRev.innerHTML = `At ${beSym.value} ${fmt(fut.last, 2)}¢ + basis: revenue <b>$${fmt(rev, 0)}/ac</b> vs cost $${fmt(cost, 0)}/ac → `
+      beRev.innerHTML = `At ${esc(beSym.value)} ${fmt(fut.last, 2)}¢ + basis: revenue <b>$${fmt(rev, 0)}/ac</b> vs cost $${fmt(cost, 0)}/ac → `
         + `<span class="${net >= 0 ? "up" : "down"}">${net >= 0 ? "+" : "−"}$${fmt(Math.abs(net), 0)}/ac</span>`;
     } else if (isNum(rev)) {
-      beRev.innerHTML = `At ${beSym.value} ${fmt(fut.last, 2)}¢ + basis: revenue <b>$${fmt(rev, 0)}/ac</b>.`;
+      beRev.innerHTML = `At ${esc(beSym.value)} ${fmt(fut.last, 2)}¢ + basis: revenue <b>$${fmt(rev, 0)}/ac</b>.`;
     } else {
       beRev.textContent = "Enter cost and yield to see revenue at the current board.";
     }

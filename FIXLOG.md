@@ -3,6 +3,93 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-24 · D2 — Frontend guardrails without a build step (lint-in-CI shape)
+
+New `tools/check_frontend.py` — stdlib Python, exit 1 on findings, <0.5s
+(budget was 2s) — plus the triage pass it demanded, wired into README
+("Checks") and an optional `--install-hook` pre-commit gate.
+
+**Scope deviation (stronger than the prompt, deliberately):** the prompt
+scoped check 1 to innerHTML-assignment templates. This codebase builds
+markup through little local helpers and accumulator variables that sinks
+then compose (`${tpanelHead(...)}`, `${rows}`), so a sink-only scan would
+bless `${helper()}` while the actual unescaped leaf lives inside the
+helper. The shipped check therefore scans **every markup-shaped template
+literal in frontend/src** (546 of them; 134 innerHTML/outerHTML/
+insertAdjacentHTML sinks — the review's "137" grep included three comment
+mentions, essentially exact) and verifies **local composition
+mechanically**: a bare `${x}` passes only if every assignment to `x` in
+the file has a safe right-hand side; `${fn()}` only if every `return` in
+`fn` passes; `.map(fn).join("")` chains follow the callback. Leaves that
+can't be proven (object members, params, imports) must go through esc()/a
+formatter or carry a reviewed suppression. A real tokenizer (comments,
+strings, regex literals, nested template spans recorded during the walk)
+backs it — line-greps miss this codebase's multi-line templates (the C7
+lesson). SAFE_FORMATTERS entries are defined in src, so allowlisted
+helpers are re-audited by the same pass on every run. The grammar also
+proves inert-by-construction shapes (string/number literals, ternary/
+logical composition, top-level arithmetic and comparisons, `.toFixed()`/
+`.toLocaleString()`/`.length`/`Math.*`/`encodeURIComponent`, case/trim
+transforms, static const lookup tables like `ICONS`/`MONTHS`).
+
+Check 2 pins the **share-bundler contract** exactly as `build_share.py`
+implements it (single-line named/bare imports, declaration-form named
+exports; no defaults, no `export {}` lists/`export *`, no dynamic
+`import()`, no multi-line imports) plus: import specifiers must be
+relative, resolve inside `frontend/src`, and exist on disk (catches
+typos/renames early — relevant for E1's coming decomposition), and
+index.html may not carry bare `<script>`/inline module bodies/`on*=`
+handlers (all silently dead under C3's CSP). Check 3 flags `gf:` listeners
+inside exported functions with no AbortController/`signal` in scope (the
+B1 leak class); module-scope boot singletons are out of scope by design.
+
+**Triage results:** ~200 interpolations hardened with esc() across 26
+files — the initial corpus run surfaced 458 candidates; most were cleared
+by making the grammar smarter, the rest are real hardening at data leaves
+(contract fields incl. the Yahoo-derived `c.month` inside `monthTag()`,
+alert rows, org member/invite fields, weather regions, qfind rows, an
+input readback in tools). 170 wraps were applied by a throwaway script
+driving the checker's own parser (exact spans, no blind regex); the rest
+by hand. **41 reviewed suppressions** remain, each with a reason: 38 for
+check 1 (numeric SVG geometry templates in candles/chartdraw/sparkline +
+curve/COT scenes, fixed attribute fragments, static in-repo SVG constants,
+4 audited opaque sinks) and 3 boot-singleton listeners for check 3.
+
+**Real defect found and fixed by the pass:** `pages/org.js` and
+`pages/account.js` carried their own local `const esc` copies that did
+NOT escape single quotes — strictly weaker than `format.js`'s esc. The
+collision surfaced as a whole-app parse failure ("Identifier 'esc' has
+already been declared") when the triage added the canonical import; both
+locals are deleted, so org/account now escape `'` too. Also fixed en
+route: `snd.js`'s WASDE chip variable renamed (`w` → `rep`) to stop
+poisoning the file-scoped verification of `trendSvg`'s numeric `w`.
+
+VERIFY (all run): clean tree = exit 0 at 0.4s. Planted-violation matrix —
+unescaped interpolation, default export, CDN import, missing import
+target, multi-line import, dynamic import(), bare `<script>`, inline
+`onclick`, naked gf: listener — every one flagged, exit 1, then reverted.
+Removing one `// safe:` comment resurfaces its finding (suppressions are
+load-bearing). `--install-hook` installs an executable hook (frontend
+check always; pytest only when `backend/` is staged), is idempotent, and
+refuses to overwrite a foreign pre-commit hook. Because 26 render files
+changed, the full app was re-verified in the browser: free + trial-Pro
+walks over every page (gate, landing/pricing, dashboard, markets + cash
+panel, radar, contract ZW/ZC incl. curve+COT panels and unlocked
+indicator buttons, weather, news, account, org, all four Pro teasers,
+tools/positioning/snd/screener live, My Space + widget palette, qfind) —
+zero console errors via the errwatch instrument, and a hostile display
+name (`D2 Verify & Co <test>`) rendered escaped everywhere with no
+element injected. Share bundle regenerated (45 modules, 645KB), boots
+over http, demo sign-in works, radar shows its offline-honest factor
+states. Backend suite still 76/76 (no backend change).
+
+The review's VERIFY block was then run literally: clean tree → exit 0
+with `--verbose` listing only the 41 reviewed suppressions; a scratch
+edit removing one `esc()` (weather.js region name — the
+forgot-to-escape regression) was caught at the leaf AND at the
+`${regions.map(card).join("")}` composition it poisons (exit 1), then
+reverted back to the committed bytes; wall-clock 0.42s ×3 (<2s budget).
+
 ## 2026-07-24 · D1 — Backend test suite bootstrapped (auth, tiers, gating)
 
 Zero tests → **76, all green in ~11.5s, fully offline.** New

@@ -89,11 +89,11 @@ export function render(el) {
   const rowHtml = (c) => {
     const dir = direction(c.chg);
     return `
-      <tr class="rowlink" data-sym="${c.symbol}" tabindex="0" role="link">
+      <tr class="rowlink" data-sym="${esc(c.symbol)}" tabindex="0" role="link">
         ${star ? `<td class="cell-star">${starBtnHtml(c.symbol)}</td>` : ""}
-        <td class="c-left"><span class="sym">${c.symbol}</span></td>
-        <td class="c-left c-name">${c.name}${monthTag(c)}</td>
-        <td class="c-left c-cat">${c.category}</td>
+        <td class="c-left"><span class="sym">${esc(c.symbol)}</span></td>
+        <td class="c-left c-name">${esc(c.name)}${monthTag(c)}</td>
+        <td class="c-left c-cat">${esc(c.category)}</td>
         <td data-f="last"><b>${formatPrice(c, c.last)}</b></td>
         <td class="pct ${dir}" data-f="pct">${formatPct(c.pct)}</td>
         <td data-f="range">${rangeCell(rangePos(c))}</td>
@@ -106,7 +106,7 @@ export function render(el) {
     const active = scrState.key === key && scrState.dir;
     const ariaSort = active ? ` aria-sort="${scrState.dir === "asc" ? "ascending" : "descending"}"` : "";
     const ind = active ? `<span class="sort-ind" aria-hidden="true">${scrState.dir === "asc" ? "▲" : "▼"}</span>` : "";
-    return `<th scope="col"${cls ? ` class="${cls}"` : ""}${ariaSort}><button type="button" class="th-sort" data-scrsort="${key}" title="Sort by ${label} (cycles desc → asc → off)">${label}${ind}</button></th>`;
+    return `<th scope="col"${cls ? ` class="${esc(cls)}"` : ""}${ariaSort}><button type="button" class="th-sort" data-scrsort="${esc(key)}" title="Sort by ${esc(label)} (cycles desc → asc → off)">${esc(label)}${ind}</button></th>`;
   };
 
   const tableHtml = () => {
@@ -143,9 +143,9 @@ export function render(el) {
       ${tpanelHead("Screener", "flat universe · sorted client-side")}
       <div class="scr-filters" id="scr-filters">
         <div class="scr-pills" role="group" aria-label="Category filter">
-          ${["All", ...categories].map((k) => `<button type="button" class="scr-pill" data-cat="${k}" aria-pressed="${k === scrState.cat}">${k}</button>`).join("")}
+          ${["All", ...categories].map((k) => `<button type="button" class="scr-pill" data-cat="${esc(k)}" aria-pressed="${k === scrState.cat}">${esc(k)}</button>`).join("")}
         </div>
-        ${star ? `<button type="button" class="scr-pill scr-watch" id="scr-watch" aria-pressed="${scrState.watch}"><span aria-hidden="true">★</span> Watchlist</button>` : ""}
+        ${star ? `<button type="button" class="scr-pill scr-watch" id="scr-watch" aria-pressed="${esc(scrState.watch)}"><span aria-hidden="true">★</span> Watchlist</button>` : ""}
         <input id="scr-q" class="scr-q" type="search" value="${esc(scrState.q)}" placeholder="Filter symbol, name, category" aria-label="Text filter" autocomplete="off" spellcheck="false" />
         <span class="scr-count" id="scr-count"></span>
       </div>
@@ -160,7 +160,7 @@ export function render(el) {
 
   function paintTable() {
     const t = tableHtml();
-    wrap.innerHTML = t.html;
+    wrap.innerHTML = t.html; // safe: assembled by tableHtml() above from esc'd cells
     countEl.textContent = `${t.count} of ${contracts.length}`;
   }
 

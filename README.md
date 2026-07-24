@@ -56,6 +56,31 @@ state. With no backend at all, the frontend degrades to labeled simulated data.
 Setup detail, the real-vs-simulated matrix, and verification commands live in
 [backend/README.md](backend/README.md).
 
+## Checks (the pre-commit gate)
+
+Two commands are the gate before any commit — both run offline, no Node needed:
+
+```bash
+# Frontend guardrails (stdlib Python, <1s): XSS discipline on every markup
+# template, the share-bundler module contract, gf: listener lifecycle.
+python3 tools/check_frontend.py
+
+# Backend tests (~12s, offline; temp DB per session)
+cd backend && .venv/bin/python -m pytest -q
+```
+
+`tools/check_frontend.py` exits non-zero on findings; `--verbose` lists the
+reviewed `// safe:` suppressions, and the header comment documents the safety
+grammar + suppression conventions. Optional git wiring:
+
+```bash
+python3 tools/check_frontend.py --install-hook
+```
+
+installs `.git/hooks/pre-commit` that runs the frontend check on every commit
+and pytest only when `backend/` files are staged (it refuses to overwrite a
+pre-existing foreign hook).
+
 ## Repo layout
 
 ```

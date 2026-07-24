@@ -71,8 +71,8 @@ export function render(el) {
             ${reportCalendar().map((r) => `
             <div class="cal-item">
               <div class="what">
-                <span class="name">${r.name}</span>
-                <span class="src">${r.src}</span>
+                <span class="name">${esc(r.name)}</span>
+                <span class="src">${esc(r.src)}</span>
               </div>
               <div class="when">
                 <span class="date">${fmtWhen(r.when)}</span>

@@ -152,6 +152,6 @@ function syncAuth() {
 }
 
 export function initWatchlist() {
-  window.addEventListener("gf:auth", syncAuth);
+  window.addEventListener("gf:auth", syncAuth); // safe: boot singleton — initWatchlist runs once from main.js (B1 review)
   syncAuth(); // initial load from CURRENT state — bootAuth() doesn't announce offline restores
 }

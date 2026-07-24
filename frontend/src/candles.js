@@ -23,7 +23,7 @@
 //   el._chartGeom — after each render, the live bar→x / price→y / time↔x mapping
 //     is stashed on the host so the chartdraw.js overlay maps to the same scale.
 
-import { formatPrice, formatVolume } from "./format.js";
+import { esc, formatPrice, formatVolume } from "./format.js";
 import { sma, rsi, macd, bollinger } from "./indicators.js";
 
 const PAD = { top: 14, right: 56, bottom: 26, left: 10 };
@@ -102,7 +102,7 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
   };
 
   const ticks = niceTicks(lo, hi);
-  const grid = ticks.map((v) =>
+  const grid = ticks.map((v) => // safe: numeric geometry + formatPrice
     `<line x1="${PAD.left}" x2="${w - PAD.right}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--gridline)" stroke-width="1"/>
      <text x="${w - PAD.right + 8}" y="${(y(v) + 4).toFixed(1)}" font-size="11" fill="var(--text-muted)" font-family="var(--font-num)">${formatPrice(contract, v)}</text>`
   ).join("");
@@ -111,7 +111,7 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
   const dateEvery = Math.max(1, Math.round(bars.length / 6));
   const dates = bars.map((b, i) =>
     i % dateEvery === 0
-      ? `<text x="${x(i).toFixed(1)}" y="${dateY}" font-size="11" fill="var(--text-muted)" text-anchor="middle" font-family="var(--font-num)">${fmtDate(b.t)}</text>`
+      ? `<text x="${x(i).toFixed(1)}" y="${dateY}" font-size="11" fill="var(--text-muted)" text-anchor="middle" font-family="var(--font-num)">${fmtDate(b.t)}</text>` // safe: numeric geometry + Intl date
       : ""
   ).join("");
 
@@ -122,6 +122,7 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
     const top = y(Math.max(b.o, b.c));
     const bot = y(Math.min(b.o, b.c));
     const bh = Math.max(1.5, bot - top);
+    // safe: numeric candle geometry (template below)
     return `<g>
       <line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${y(b.h).toFixed(1)}" y2="${y(b.l).toFixed(1)}" stroke="${col}" stroke-width="1.5"/>
       <rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="1" fill="${col}"/>
@@ -143,7 +144,7 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
       midPts.push(`${x(i).toFixed(1)} ${y(bb.mid[i]).toFixed(1)}`);
     }
     if (upPts.length > 1) {
-      const fillD = `M${upPts.join(" L")} L${loPts.slice().reverse().join(" L")} Z`;
+      const fillD = `M${upPts.join(" L")} L${loPts.slice().reverse().join(" L")} Z`; // safe: numeric band geometry (this + template below)
       bbG = `
       <path d="${fillD}" fill="var(--accent-soft)" stroke="none"/>
       <path d="M${upPts.join(" L")}" fill="none" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 3" opacity="0.75"/>
@@ -158,7 +159,7 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
     const d = pathFrom(sma(closes, o.n), y);
     if (!d) return ""; // fewer than n bars in range — draw nothing
     const st = OVERLAY_STROKES[k % OVERLAY_STROKES.length];
-    return `<path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="1.5" stroke-linejoin="round"${st.dash ? ` stroke-dasharray="${st.dash}"` : ""} opacity="0.95"/>`;
+    return `<path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="1.5" stroke-linejoin="round"${st.dash ? ` stroke-dasharray="${st.dash}"` : ""} opacity="0.95"/>`; // safe: numeric path + fixed stroke consts
   }).join("");
 
   // Lower subgraph: RSI (0–100 with 30/70 guides) OR MACD (histogram + macd/
@@ -168,10 +169,11 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
   if (sub === "rsi") {
     const arr = rsi(closes, 14);
     const ry = (v) => subTop + subH - (Math.max(0, Math.min(100, v)) / 100) * subH;
-    const guide = (v) =>
+    const guide = (v) => // safe: numeric RSI guide geometry
       `<line x1="${PAD.left}" x2="${w - PAD.right}" y1="${ry(v).toFixed(1)}" y2="${ry(v).toFixed(1)}" stroke="var(--gridline)" stroke-width="1"${v === 50 ? ` opacity="0.6"` : ` stroke-dasharray="3 3"`}/>
        <text x="${w - PAD.right + 8}" y="${(ry(v) + 4).toFixed(1)}" font-size="10" fill="var(--text-muted)" font-family="var(--font-num)">${v}</text>`;
-    subG = `
+    subG = // safe: numeric RSI pane geometry (template below)
+    `
       <rect x="${PAD.left}" y="${subTop.toFixed(1)}" width="${iw.toFixed(1)}" height="${subH}" fill="var(--surface-2)" opacity="0.45"/>
       ${guide(70)}${guide(50)}${guide(30)}
       <path d="${pathFrom(arr, ry)}" fill="none" stroke="var(--accent-strong)" stroke-width="1.4" stroke-linejoin="round"/>
@@ -184,9 +186,10 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
     const mspan = mhi - mlo || 1;
     const my = (v) => subTop + subH - ((v - mlo) / mspan) * subH;
     const zeroY = my(0);
-    const histBars = hst.map((v, i) => v == null ? "" :
+    const histBars = hst.map((v, i) => v == null ? "" : // safe: numeric MACD bars
       `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${Math.min(zeroY, my(v)).toFixed(1)}" width="${bw}" height="${Math.max(1, Math.abs(my(v) - zeroY)).toFixed(1)}" fill="${v >= 0 ? "var(--up-mark)" : "var(--down-mark)"}" opacity="0.5"/>`).join("");
-    subG = `
+    subG = // safe: numeric MACD pane geometry (template below)
+    `
       <rect x="${PAD.left}" y="${subTop.toFixed(1)}" width="${iw.toFixed(1)}" height="${subH}" fill="var(--surface-2)" opacity="0.45"/>
       ${histBars}
       <line x1="${PAD.left}" x2="${w - PAD.right}" y1="${zeroY.toFixed(1)}" y2="${zeroY.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="4 3"/>
@@ -205,19 +208,20 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
     volume = bars.map((b, i) => {
       const vh = Math.max(1, (b.v / vmax) * volH);
       const col = b.c >= b.o ? "var(--up-mark)" : "var(--down-mark)";
-      return `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${(vy0 + volH - vh).toFixed(1)}" width="${bw}" height="${vh.toFixed(1)}" fill="${col}" opacity="0.55"/>`;
+      return `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${(vy0 + volH - vh).toFixed(1)}" width="${bw}" height="${vh.toFixed(1)}" fill="${col}" opacity="0.55"/>`; // safe: numeric volume bars
     }).join("");
   }
 
   const lastBar = bars[bars.length - 1];
-  const lastY = y(lastBar.c);
+  const lastY = y(lastBar.c); // safe: numeric last-price marker (template below)
   const lastLabel = `
     <line x1="${PAD.left}" x2="${w - PAD.right}" y1="${lastY.toFixed(1)}" y2="${lastY.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="none" opacity="0.9"/>
     <rect x="${w - PAD.right + 2}" y="${(lastY - 10).toFixed(1)}" width="${PAD.right - 4}" height="20" rx="4" fill="var(--surface-3)" stroke="var(--border-strong)"/>
     <text x="${w - PAD.right + (PAD.right - 4) / 2 + 2}" y="${(lastY + 4).toFixed(1)}" font-size="11" font-weight="600" fill="var(--text-primary)" text-anchor="middle" font-family="var(--font-num)">${formatPrice(contract, lastBar.c)}</text>`;
 
-  const summary = `${contract.name} ${contract.month}: ${bars.length} daily bars from ${fmtDateFull(bars[0].t)} to ${fmtDateFull(lastBar.t)}, close ${formatPrice(contract, lastBar.c)} ${contract.unit}, range ${formatPrice(contract, lo)}–${formatPrice(contract, hi)}.`;
+  const summary = `${esc(contract.name)} ${esc(contract.month)}: ${bars.length} daily bars from ${esc(fmtDateFull(bars[0].t))} to ${esc(fmtDateFull(lastBar.t))}, close ${formatPrice(contract, lastBar.c)} ${esc(contract.unit)}, range ${formatPrice(contract, lo)}–${formatPrice(contract, hi)}.`;
 
+  // safe: SVG scene — numeric viewport/crosshair geometry composing the audited templates above
   el.innerHTML = `
     <svg viewBox="0 0 ${w} ${H}" role="img" aria-label="${summary}">
       ${grid}${dates}${bbG}${volume}${candles}${overlayLines}${subG}${lastLabel}
@@ -283,9 +287,9 @@ export function renderCandles(el, contract, bars, { width = 720, height = 340, o
     yhair.setAttribute("y2", cy);
     yhair.setAttribute("opacity", "1");
     const subTxt = subReader ? subReader(i) : null;
-    tip.innerHTML = `<span class="tip-date">${fmtDateFull(b.t)}</span>
+    tip.innerHTML = `<span class="tip-date">${esc(fmtDateFull(b.t))}</span>
       O ${formatPrice(contract, b.o)} · H ${formatPrice(contract, b.h)}<br>
-      L ${formatPrice(contract, b.l)} · C <b>${formatPrice(contract, b.c)}</b>${hasVol ? `<br>V ${formatVolume(b.v)}` : ""}${subTxt ? `<br>${subTxt}` : ""}`;
+      L ${formatPrice(contract, b.l)} · C <b>${formatPrice(contract, b.c)}</b>${hasVol ? `<br>V ${formatVolume(b.v)}` : ""}${subTxt ? `<br>${/* safe: toFixed text from subReader */ subTxt}` : ""}`;
     tip.style.opacity = "1";
   }
   function clearCrosshair() {

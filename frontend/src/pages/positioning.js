@@ -37,12 +37,12 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 function fmtDate(iso) { // "2026-07-14" → "Jul 14 '26"
   if (!iso) return "—";
   const p = iso.split("-");
-  return `${MONTHS[+p[1] - 1]} ${+p[2]} '${p[0].slice(2)}`;
+  return esc(`${MONTHS[+p[1] - 1]} ${+p[2]} '${p[0].slice(2)}`); // iso is server data
 }
 
 function fmtMonYr(iso) { // chart axis tick: "Jul '23"
   const p = iso.split("-");
-  return `${MONTHS[+p[1] - 1]} '${p[0].slice(2)}`;
+  return esc(`${MONTHS[+p[1] - 1]} '${p[0].slice(2)}`); // iso is server data
 }
 
 // Net contracts as ±XXXk. The sign character carries direction (never color
@@ -112,7 +112,7 @@ function chartSvg(data) {
       <text x="${clampX(px).toFixed(1)}" y="${(above ? py - 8 : py + 15).toFixed(1)}" text-anchor="middle" fill="var(--text-secondary)">${fmtNet(vals[i])}</text>`;
   };
 
-  const label = `Managed-money net position for ${data.root}, ${s.length} weekly reports from ${fmtDate(s[0].date)} to ${fmtDate(s[iLast].date)}; latest ${fmtNet(last)} contracts, range ${fmtNet(vals[iMin])} to ${fmtNet(vals[iMax])}`;
+  const label = `Managed-money net position for ${esc(data.root)}, ${s.length} weekly reports from ${fmtDate(s[0].date)} to ${fmtDate(s[iLast].date)}; latest ${fmtNet(last)} contracts, range ${fmtNet(vals[iMin])} to ${fmtNet(vals[iMax])}`;
 
   return `
   <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}">
@@ -150,7 +150,7 @@ export function render(el, params = {}) {
   }
 
   const segHtml = ROOTS.map((r) =>
-    `<button type="button" class="scr-pill" data-root="${r}" aria-pressed="${r === posState.root}" title="${bySymbol(r).name}">${r}</button>`).join("");
+    `<button type="button" class="scr-pill" data-root="${esc(r)}" aria-pressed="${r === posState.root}" title="${esc(bySymbol(r).name)}">${esc(r)}</button>`).join("");
 
   el.innerHTML = `${head}
     <div class="pos-grid">
@@ -183,14 +183,14 @@ export function render(el, params = {}) {
       const d4 = cached ? fourWeekDelta(cached.series) : null;
       const lag = r && maxDate && r.date < maxDate;
       return `
-      <tr class="rowlink${sel ? " sel" : ""}" data-root="${root}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="Chart ${c.name} positioning">
+      <tr class="rowlink${sel ? " sel" : ""}" data-root="${esc(root)}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="Chart ${esc(c.name)} positioning">
         <td class="cell-name">
-          <span class="sym"><a href="#/contract/${root}" title="Open the ${root} contract page">${root}</a></span>
-          <span class="contract">${c.name}</span>
+          <span class="sym"><a href="#/contract/${esc(root)}" title="Open the ${esc(root)} contract page">${esc(root)}</a></span>
+          <span class="contract">${esc(c.name)}</span>
         </td>
         <td class="net ${r ? netDir(r.mmNet) : "flat"}">${r ? fmtNet(r.mmNet) : "—"}</td>
-        <td class="net ${d4 ? netDir(d4.delta) : "flat"}" data-c4="${root}"${d4 ? ` title="vs the ${fmtDate(d4.vsDate)} report"` : ""}>${d4 ? fmtNet(d4.delta) : "—"}</td>
-        <td class="c-date"${lag ? ` title="No report since ${fmtDate(r.date)} — ${c.name.toLowerCase()} fell below the CFTC reporting threshold"` : ""}>${r ? fmtDate(r.date) + (lag ? " ·" : "") : "—"}</td>
+        <td class="net ${d4 ? netDir(d4.delta) : "flat"}" data-c4="${esc(root)}"${d4 ? ` title="vs the ${fmtDate(d4.vsDate)} report"` : ""}>${d4 ? fmtNet(d4.delta) : "—"}</td>
+        <td class="c-date"${lag ? ` title="No report since ${fmtDate(r.date)} — ${esc(c.name.toLowerCase())} fell below the CFTC reporting threshold"` : ""}>${r ? fmtDate(r.date) + (lag ? " ·" : "") : "—"}</td>
       </tr>`;
     };
     return `
@@ -243,12 +243,12 @@ export function render(el, params = {}) {
   /* ---- detail chart ---- */
 
   function loadChart(root) {
-    cwrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${root} series…</div>`;
+    cwrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${esc(root)} series…</div>`;
     if (params.preview) return; // teaser preview — same reason as loadLatest
     fetchSeries(root).then((data) => {
       if (sig?.aborted || posState.root !== root) return;
       if (!data.series.length) {
-        cwrap.innerHTML = `<div class="p4-state">No CFTC series ingested yet for ${root}. <button type="button" class="p4-retry" data-retry="${root}">Retry</button></div>`;
+        cwrap.innerHTML = `<div class="p4-state">No CFTC series ingested yet for ${esc(root)}. <button type="button" class="p4-retry" data-retry="${esc(root)}">Retry</button></div>`;
         return;
       }
       const last = data.series[data.series.length - 1];
@@ -265,7 +265,7 @@ export function render(el, params = {}) {
         <p class="p4-asof">${esc(data.market.toLowerCase())} · CFTC disaggregated · futures only</p>`;
     }).catch(() => {
       if (sig?.aborted || posState.root !== root) return;
-      cwrap.innerHTML = `<div class="p4-state">Couldn't load the ${root} series. <button type="button" class="p4-retry" data-retry="${root}">Retry</button></div>`;
+      cwrap.innerHTML = `<div class="p4-state">Couldn't load the ${esc(root)} series. <button type="button" class="p4-retry" data-retry="${esc(root)}">Retry</button></div>`;
     });
   }
 

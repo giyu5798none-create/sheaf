@@ -23,9 +23,9 @@ const wireRow = (n) => `<div class="wire-row"><time>${newsAgo(n)}</time><p>${esc
 const FX_SYMS = new Set(fxPairs().map((f) => f.sym));
 const fxRow = (f) => `
   <div class="trow">
-    <span class="t-name">${f.pair}</span>
+    <span class="t-name">${esc(f.pair)}</span>
     <span style="display:flex;align-items:center;gap:10px">
-      <span class="t-val">${f.last}</span>${perfChip(f.pct)}
+      <span class="t-val">${esc(f.last)}</span>${perfChip(f.pct)}
     </span>
   </div>`;
 
@@ -57,18 +57,18 @@ function cashRow(r) {
   if (ref.kind === "basis") {                              // fixture = basis (¢/bu)
     cashOut = formatPrice(c, c.last + v);                  // implied cash, eighths
     basisOut = `${v > 0 ? "+" : ""}${v}¢`;
-    futLabel = `vs ${ref.sym} ${formatPrice(c, c.last)}`;
+    futLabel = `vs ${esc(ref.sym)} ${formatPrice(c, c.last)}`;
   } else if (ref.kind === "eurt") {                        // fixture = outright €/t
     const b = basis(v, c.last);
     cashOut = v.toFixed(2);
     basisOut = b == null ? "—" : `${b > 0 ? "+" : ""}${b.toFixed(2)}`;
-    futLabel = `vs ${ref.sym} ${c.last.toFixed(2)} €/t`;
+    futLabel = `vs ${esc(ref.sym)} ${c.last.toFixed(2)} €/t`;
   } else {                                                 // outright $/t vs ¢/bu future
     const futUsdT = centsPerBuToUsdPerTonne(c.last, BU_PER_TONNE[ref.crop]);
     const b = basis(v, futUsdT);
     cashOut = v.toFixed(2);
     basisOut = b == null ? "—" : `${b > 0 ? "+" : ""}${b.toFixed(1)}`;
-    futLabel = futUsdT == null ? `vs ${ref.sym}` : `vs ${ref.sym} ${futUsdT.toFixed(1)} $/t`;
+    futLabel = futUsdT == null ? `vs ${esc(ref.sym)}` : `vs ${esc(ref.sym)} ${futUsdT.toFixed(1)} $/t`;
   }
   return `
     <div class="trow" data-cash="${esc(r.name)}">
@@ -88,9 +88,9 @@ export function render(el) {
       <div class="term-meta">
         ${sessionInfo().map((s) => `
         <span class="status-chip ${s.open ? "open" : ""}">
-          <span class="dot" aria-hidden="true"></span>${s.name}
+          <span class="dot" aria-hidden="true"></span>${esc(s.name)}
           <span class="state">${s.open ? "Open" : "Closed"}</span>
-          <span class="until">· ${s.label}</span>
+          <span class="until">· ${esc(s.label)}</span>
         </span>`).join("")}
       </div>
     </header>
@@ -99,7 +99,7 @@ export function render(el) {
       <div class="term-col">
         <section class="tpanel" aria-label="Futures board">
           ${tpanelHead("Grain futures", boardNote(),
-            `<button type="button" class="tp-flat" id="board-flat" aria-pressed="${boardSort.flat}" title="Ignore category grouping — sort every row as one list">Flat</button>`)}
+            `<button type="button" class="tp-flat" id="board-flat" aria-pressed="${esc(boardSort.flat)}" title="Ignore category grouping — sort every row as one list">Flat</button>`)}
           <p class="tp-asof" id="board-asof">${asOfLine()}</p>
           <div id="term-board" class="board-skel" aria-busy="true"></div>
         </section>
@@ -111,10 +111,10 @@ export function render(el) {
               const dir = s.chg > 0 ? "up" : s.chg < 0 ? "down" : "flat";
               return `
               <div class="trow">
-                <span class="t-name">${s.name}<span class="t-sub">${s.sub}</span></span>
+                <span class="t-name">${esc(s.name)}<span class="t-sub">${esc(s.sub)}</span></span>
                 <span style="display:flex;align-items:center;gap:10px">
-                  <span class="t-val">${s.last > 0 ? "+" : ""}${s.last}<span class="t-unit"> ${s.unit}</span></span>
-                  <span class="chgfill ${dir}">${arrowSvg(dir)}${s.chg > 0 ? "+" : ""}${s.chg}</span>
+                  <span class="t-val">${s.last > 0 ? "+" : ""}${esc(s.last)}<span class="t-unit"> ${esc(s.unit)}</span></span>
+                  <span class="chgfill ${dir}">${arrowSvg(dir)}${s.chg > 0 ? "+" : ""}${esc(s.chg)}</span>
                 </span>
               </div>`;
             }).join("")}

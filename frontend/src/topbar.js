@@ -68,12 +68,12 @@ function initQfind() {
   function rows(q) {
     const items = qMatches(q).map((c) => ({
       href: `#/contract/${c.symbol}`,
-      html: `<span class="qf-sym">${c.symbol}</span><span>${c.name}${c.month ? ` · ${c.month}` : ""}</span><span class="qf-cat">${c.category || c.exchange || ""}</span>`,
+      html: `<span class="qf-sym">${esc(c.symbol)}</span><span>${esc(c.name)}${c.month ? ` · ${esc(c.month)}` : ""}</span><span class="qf-cat">${esc(c.category || c.exchange || "")}</span>`,
     }));
     if (!q.trim() && isLoggedIn()) {
       items.push(...PAGES.filter((p) => p.route !== "home").map((p) => ({
         href: p.hash,
-        html: `<span class="qf-sym qf-page">→</span><span>${p.label}${p.pro ? proBadge() : ""}</span><span class="qf-cat">page</span>`,
+        html: `<span class="qf-sym qf-page">→</span><span>${esc(p.label)}${p.pro ? proBadge() : ""}</span><span class="qf-cat">page</span>`,
       })));
     }
     return items;
@@ -96,7 +96,7 @@ function initQfind() {
     qPop.innerHTML =
       (qInput.value.trim() ? "" : `<div class="qf-label">Popular</div>`) +
       items.map((it, i) => `
-        <a href="${it.href}" id="qf-opt-${i}" role="option" class="${i === qActive ? "active" : ""}" aria-selected="${i === qActive}">${it.html}</a>`).join("");
+        <a href="${esc(it.href)}" id="qf-opt-${esc(i)}" role="option" class="${i === qActive ? "active" : ""}" aria-selected="${i === qActive}">${/* safe: built from esc'd pieces in buildResults above */ it.html}</a>`).join("");
   }
 
   function qClose() {

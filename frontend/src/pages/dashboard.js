@@ -34,9 +34,9 @@ function untilLabel(when, now = new Date()) {
 function radarRow(read) {
   const c = read.contract;
   return `
-    <a class="dash-rrow" href="#/radar" data-root="${read.root}" title="Open ${esc(read.name)} in Grain Radar">
+    <a class="dash-rrow" href="#/radar" data-root="${esc(read.root)}" title="Open ${esc(read.name)} in Grain Radar">
       <span class="dash-rrow-top">
-        <span class="dash-rrow-id"><b>${read.root}</b><span class="dash-rrow-name">${esc(read.name)}${monthTag(c)}</span></span>
+        <span class="dash-rrow-id"><b>${esc(read.root)}</b><span class="dash-rrow-name">${esc(read.name)}${monthTag(c)}</span></span>
         <span class="dash-rrow-px"><span class="dash-rrow-last" data-f="last">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}" data-f="pct">${formatPct(c.pct)}</span></span>
       </span>
       <span class="dash-rrow-bot">${tiltMeter(read.composite, { compact: true })}${leanStrip(read)}</span>
@@ -47,8 +47,8 @@ function watchRows() {
   const list = starredSymbols().map(bySymbol).filter(Boolean);
   if (!list.length) return `<div class="dash-empty">Star contracts from the board to build your watchlist.</div>`;
   return `<div class="trows">${list.map((c) => `
-    <a class="trow" href="#/contract/${c.symbol}" data-wl="${c.symbol}">
-      <span class="t-name">${c.symbol}<span class="t-sub">${esc(c.name)}${monthTag(c)}</span></span>
+    <a class="trow" href="#/contract/${esc(c.symbol)}" data-wl="${esc(c.symbol)}">
+      <span class="t-name">${esc(c.symbol)}<span class="t-sub">${esc(c.name)}${monthTag(c)}</span></span>
       <span class="cash-vals"><span class="t-val">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}">${formatPct(c.pct)}</span></span>
     </a>`).join("")}</div>`;
 }
@@ -75,7 +75,7 @@ export function render(el) {
     <header class="dash-head">
       <div class="dash-hello"><span class="microlabel">Your desk</span><h1>${greeting()}, ${esc(name)}.</h1></div>
       <div class="dash-status">
-        ${sessionInfo().map((s) => `<span class="status-chip ${s.open ? "open" : ""}"><span class="dot" aria-hidden="true"></span>${s.name}<span class="state">${s.open ? "Open" : "Closed"}</span><span class="until">· ${s.label}</span></span>`).join("")}
+        ${sessionInfo().map((s) => `<span class="status-chip ${s.open ? "open" : ""}"><span class="dot" aria-hidden="true"></span>${esc(s.name)}<span class="state">${s.open ? "Open" : "Closed"}</span><span class="until">· ${esc(s.label)}</span></span>`).join("")}
         <span class="tp-asof" id="dash-asof">${asOfLine()}</span>
       </div>
     </header>

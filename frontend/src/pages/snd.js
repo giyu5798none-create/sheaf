@@ -49,10 +49,10 @@ function countdownTo(when, now = new Date()) {
 }
 
 function wasdeChipInner() {
-  const w = reportCalendar().find((r) => r.name === "WASDE");
-  if (!w) return "";
-  const d = w.when.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  return `Next WASDE · ${d} · <b>${countdownTo(w.when)}</b>`;
+  const rep = reportCalendar().find((r) => r.name === "WASDE");
+  if (!rep) return "";
+  const d = rep.when.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  return `Next WASDE · ${d} · <b>${countdownTo(rep.when)}</b>`;
 }
 
 /* ---------- data ---------- */
@@ -155,9 +155,9 @@ export function render(el, params = {}) {
   }
 
   const comSeg = COMMODITIES.map(([k, label]) =>
-    `<button type="button" class="scr-pill" data-com="${k}" aria-pressed="${k === sndState.commodity}">${label}</button>`).join("");
+    `<button type="button" class="scr-pill" data-com="${esc(k)}" aria-pressed="${k === sndState.commodity}">${esc(label)}</button>`).join("");
   const scopeSeg = [["world", "World"], ["us", "US"]].map(([k, label]) =>
-    `<button type="button" class="scr-pill" data-scope="${k}" aria-pressed="${k === sndState.scope}">${label}</button>`).join("");
+    `<button type="button" class="scr-pill" data-scope="${esc(k)}" aria-pressed="${k === sndState.scope}">${esc(label)}</button>`).join("");
 
   el.innerHTML = `${head}
     <div class="snd-controls">
@@ -188,7 +188,7 @@ export function render(el, params = {}) {
   const chipTimer = setInterval(() => { chip.innerHTML = wasdeChipInner(); }, 60_000);
   sig?.addEventListener("abort", () => clearInterval(chipTimer));
 
-  const comLabel = () => COMMODITIES.find(([k]) => k === sndState.commodity)[1];
+  const comLabel = () => esc(COMMODITIES.find(([k]) => k === sndState.commodity)[1]);
   const scopeLabel = () => (sndState.scope === "us" ? "US" : "World");
 
   function paint(data) {
@@ -216,7 +216,7 @@ export function render(el, params = {}) {
 
     const row = (name) => `
       <tr>
-        <td class="snd-attr">${name}</td>
+        <td class="snd-attr">${esc(name)}</td>
         ${years.map((yr) => `<td>${fmtVal(attr(data, yr, name)?.value)}</td>`).join("")}
       </tr>`;
     const s2uRow = `
@@ -248,7 +248,7 @@ export function render(el, params = {}) {
 
   function load() {
     const commodity = sndState.commodity;
-    twrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${commodity} balance sheet…</div>`;
+    twrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading ${esc(commodity)} balance sheet…</div>`;
     cwrap.innerHTML = `<div class="p4-state" aria-busy="true">Loading…</div>`;
     // Teaser preview (free tier): blurred under the unlock card, and S&D is
     // Pro server-side now — skip the fetch, it would just 403.

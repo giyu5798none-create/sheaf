@@ -18,6 +18,7 @@ export function sparkline(points, dir, { width = 110, height = 34, tone = "dir" 
   const dirColor = dir === "up" ? "var(--up-mark)" : dir === "down" ? "var(--down-mark)" : "var(--flat-mark)";
   const lineColor = tone === "muted" ? "var(--text-muted)" : dirColor;
 
+  // safe: numeric geometry; dims/dir come from in-repo callers (template below)
   return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" class="spark-draw" style="--pathlen:100" role="img" aria-label="intraday trend, ${dir}">
     <path d="${d}" pathLength="100" fill="none" stroke="${lineColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${ex}" cy="${ey}" r="5" fill="var(--surface-1)"/>

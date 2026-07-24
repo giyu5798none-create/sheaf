@@ -13,7 +13,7 @@
 
 import { contracts, bySymbol, liveSymbols } from "./data.js";
 import { isLoggedIn, tier, authMode, currentUser, authedCall } from "./auth.js";
-import { formatPrice, arrowSvg } from "./format.js";
+import { esc, formatPrice, arrowSvg } from "./format.js";
 import { dropdown } from "./topbar.js";
 
 const KEY = "grainflow-alerts";
@@ -123,7 +123,7 @@ function toast(a, c) {
   const el = document.createElement("div");
   el.className = "toast";
   el.setAttribute("role", "status");
-  el.innerHTML = `${arrowSvg(a.op === "above" ? "up" : "down")}<div><b>${a.symbol}</b>${simTag(a.symbol)} ${formatPrice(c, c.last)} — crossed ${a.op} ${formatPrice(c, a.threshold)}</div>`;
+  el.innerHTML = `${arrowSvg(a.op === "above" ? "up" : "down")}<div><b>${esc(a.symbol)}</b>${simTag(a.symbol)} ${formatPrice(c, c.last)} — crossed ${esc(a.op)} ${formatPrice(c, a.threshold)}</div>`;
   let gone = false;
   const dismiss = () => {
     if (gone) return;
@@ -218,7 +218,7 @@ export function initAlerts() {
   bellPop.addEventListener("submit", onCreateSubmit);
   bellPop.addEventListener("change", onFormChange);
   bellPop.addEventListener("input", onFormInput);
-  window.addEventListener("gf:auth", syncAuth);
+  window.addEventListener("gf:auth", syncAuth); // safe: boot singleton — initAlerts runs once from main.js (B1 review)
   syncAuth(); // initial paint from CURRENT state — bootAuth() doesn't announce offline restores
 }
 
@@ -248,13 +248,13 @@ function formHtml() {
   const c = bySymbol(sel);
   return `
     <form class="alert-form" id="alert-create">
-      <select name="symbol" aria-label="Contract">${contracts.map((k) => `<option value="${k.symbol}"${k.symbol === sel ? " selected" : ""}>${k.symbol} — ${k.name}${simTag(k.symbol)}</option>`).join("")}</select>
+      <select name="symbol" aria-label="Contract">${contracts.map((k) => `<option value="${esc(k.symbol)}"${k.symbol === sel ? " selected" : ""}>${esc(k.symbol)} — ${esc(k.name)}${simTag(k.symbol)}</option>`).join("")}</select>
       <div class="al-line">
         <div class="seg" role="group" aria-label="Direction">
           <button type="button" data-op="above" aria-pressed="${formOp === "above"}">Above</button>
           <button type="button" data-op="below" aria-pressed="${formOp === "below"}">Below</button>
         </div>
-        <input type="number" name="threshold" step="${c.tick}" value="${c.last}" required aria-label="Price level" />
+        <input type="number" name="threshold" step="${esc(c.tick)}" value="${esc(c.last)}" required aria-label="Price level" />
       </div>
       <div class="al-line"><span class="al-hint"></span><button type="submit" class="btn-gold al-arm">Arm</button></div>
       <p class="al-err" hidden></p>
@@ -267,18 +267,18 @@ function rowHtml(a) {
     return `
     <div class="alert-row triggered">
       ${arrowSvg(a.op === "above" ? "up" : "down")}
-      <span class="a-sym">${a.symbol}${simTag(a.symbol)}</span>
-      <span>crossed ${a.op} ${formatPrice(c, a.threshold)}</span>
-      <button type="button" data-rearm="${a.id}" aria-label="Re-arm ${a.symbol} alert">↺</button>
-      <button type="button" data-del="${a.id}" aria-label="Dismiss ${a.symbol} alert">×</button>
+      <span class="a-sym">${esc(a.symbol)}${simTag(a.symbol)}</span>
+      <span>crossed ${esc(a.op)} ${formatPrice(c, a.threshold)}</span>
+      <button type="button" data-rearm="${esc(a.id)}" aria-label="Re-arm ${esc(a.symbol)} alert">↺</button>
+      <button type="button" data-del="${esc(a.id)}" aria-label="Dismiss ${esc(a.symbol)} alert">×</button>
     </div>`;
   }
   return `
     <div class="alert-row">
-      <span class="a-sym">${a.symbol}${simTag(a.symbol)}</span>
-      <span>${a.op} ${formatPrice(c, a.threshold)}</span>
+      <span class="a-sym">${esc(a.symbol)}${simTag(a.symbol)}</span>
+      <span>${esc(a.op)} ${formatPrice(c, a.threshold)}</span>
       <span class="a-now">${formatPrice(c, c.last)}</span>
-      <button type="button" data-del="${a.id}" aria-label="Delete ${a.symbol} alert">×</button>
+      <button type="button" data-del="${esc(a.id)}" aria-label="Delete ${esc(a.symbol)} alert">×</button>
     </div>`;
 }
 

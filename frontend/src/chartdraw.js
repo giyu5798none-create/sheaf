@@ -83,7 +83,7 @@ export function createDrawLayer(host, { symbol, getGeometry, formatValue, signal
       const sel = dr.id === selectedId;
       if (dr.type === "hline") {
         const p = project(dr);
-        const label = fmt(dr.price);
+        const label = fmt(dr.price); // safe: numeric line geometry + price label (template below)
         html += `<g class="draw-item${sel ? " selected" : ""}" data-id="${dr.id}" tabindex="0" role="button" aria-label="Horizontal line at ${label}. Press Delete to remove.">
           <line class="hit" x1="${geom.plot.x0}" x2="${geom.plot.x1}" y1="${p.y.toFixed(1)}" y2="${p.y.toFixed(1)}"/>
           <line class="ln" x1="${geom.plot.x0}" x2="${geom.plot.x1}" y1="${p.y.toFixed(1)}" y2="${p.y.toFixed(1)}"/>
@@ -91,7 +91,7 @@ export function createDrawLayer(host, { symbol, getGeometry, formatValue, signal
           <text class="tag-t" x="${(geom.plot.x1 + 6).toFixed(1)}" y="${(p.y + 3.5).toFixed(1)}">${label}</text>
         </g>`;
       } else {
-        const p = project(dr);
+        const p = project(dr); // safe: numeric trend geometry (template below)
         html += `<g class="draw-item${sel ? " selected" : ""}" data-id="${dr.id}" tabindex="0" role="button" aria-label="Trend line. Press Delete to remove.">
           <line class="hit" x1="${p.x1.toFixed(1)}" y1="${p.y1.toFixed(1)}" x2="${p.x2.toFixed(1)}" y2="${p.y2.toFixed(1)}"/>
           <line class="ln" x1="${p.x1.toFixed(1)}" y1="${p.y1.toFixed(1)}" x2="${p.x2.toFixed(1)}" y2="${p.y2.toFixed(1)}"/>
@@ -99,7 +99,7 @@ export function createDrawLayer(host, { symbol, getGeometry, formatValue, signal
         </g>`;
       }
     }
-    shapes.innerHTML = html;
+    shapes.innerHTML = html; // safe: composed from the audited geometry templates above
   }
 
   // Attach the overlay over the candle SVG and mirror its box, then repaint.

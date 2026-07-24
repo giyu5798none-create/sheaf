@@ -128,7 +128,7 @@ export function render(el) {
           <button type="button" class="ms-btn ms-btn-accent" id="ms-add-btn" aria-haspopup="menu" aria-expanded="false">⊕ Add widget</button>
           <div class="ms-menu" id="ms-menu" role="menu" hidden>
             ${Object.entries(WIDGETS).map(([k, t]) => `
-              <button type="button" role="menuitem" data-add="${k}">${t.icon}<span>${t.title}</span></button>`).join("")}
+              <button type="button" role="menuitem" data-add="${esc(k)}">${/* safe: widget-table icon svg */ t.icon}<span>${esc(t.title)}</span></button>`).join("")}
           </div>
         </div>
         ${publishHtml}
@@ -228,15 +228,15 @@ export function render(el) {
     art.setAttribute("aria-label", type.title);
     Object.assign(art.style, { left: `${w.x}px`, top: `${w.y}px`, width: `${w.w}px`, height: `${w.h}px`, zIndex: w.z });
     art.innerHTML = `
-      <div class="ms-head tpanel-head" tabindex="0" aria-label="${type.title} — drag to move, arrow keys to nudge">
+      <div class="ms-head tpanel-head" tabindex="0" aria-label="${esc(type.title)} — drag to move, arrow keys to nudge">
         <span class="ms-grip" aria-hidden="true">⋮⋮</span>
-        <h2>${type.title}</h2>
+        <h2>${esc(type.title)}</h2>
         <span class="ms-tools"></span>
         <span class="ms-actions">
-          <button type="button" data-act="dup" title="Duplicate" aria-label="Duplicate ${type.title}">
+          <button type="button" data-act="dup" title="Duplicate" aria-label="Duplicate ${esc(type.title)}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>
           </button>
-          <button type="button" data-act="rm" title="Remove" aria-label="Remove ${type.title}">
+          <button type="button" data-act="rm" title="Remove" aria-label="Remove ${esc(type.title)}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 5 14 14M19 5 5 19"/></svg>
           </button>
         </span>
@@ -277,7 +277,7 @@ export function render(el) {
     art.style.height = `${Math.min(w.h, 460)}px`; // author's height, capped for phone viewports
     art.innerHTML = `
       <div class="ms-head tpanel-head">
-        <h2>${type.title}</h2>
+        <h2>${esc(type.title)}</h2>
         <span class="ms-tools"></span>
       </div>
       <div class="ms-body"></div>`;

@@ -7,13 +7,11 @@
 // (inline on the password field), 401 = dead session (logout + bounce),
 // no-status = network failure ("Backend unreachable").
 
+import { esc } from "../format.js";
 import { pageSignal } from "../router.js";
 import { currentUser, authMode, tier, baseTier, org, displayName, updateProfile, changePassword, listSessions, revokeSession, revokeOtherSessions, deleteAccount, logout, downgrade, trialActive, trialUsed, trialDaysLeft, trialEndsAt } from "../auth.js";
 
 const PLAN_LABEL = { free: "Free", desk: "Desk", enterprise: "Enterprise" };
-
-const esc = (s) => String(s ?? "")
-  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
 
@@ -48,7 +46,7 @@ export function render(el) {
   const demo = authMode() !== "live";
   const dis = demo ? " disabled" : "";
   const bt = baseTier(); // individual plan — drives the plan chip
-  const et = tier();     // effective plan — desk membership can lift this to pro
+  const et = esc(tier());     // effective plan — desk membership can lift this to pro
   const o = org();
 
   el.innerHTML = `
@@ -116,7 +114,7 @@ export function render(el) {
         <div class="plan-row">
           <span class="acct-tier ${et}">${trialActive() ? "PRO · TRIAL" : et.toUpperCase()}</span>
           <span class="sec-sub plan-copy">${trialActive()
-            ? `Pro trial — ${trialDaysLeft()}d left · ends ${esc(fmtTrialEnd())}`
+            ? `Pro trial — ${esc(trialDaysLeft())}d left · ends ${esc(fmtTrialEnd())}`
             : et === "pro" && bt === "pro"
               ? "Pro active"
               : "Free terminal — markets, news, and field weather. Pro adds your own desk on a split-second tape."}</span>
@@ -140,7 +138,7 @@ export function render(el) {
                  <span class="org-name">${esc(o.name)}</span>
                  <span class="org-role-chip">${esc(String(o.role).toUpperCase())}</span>
                </div>
-               <p class="sec-sub">${esc(PLAN_LABEL[o.plan] ?? o.plan)} plan · up to ${o.seatLimit} seats · display pricing — billing isn't wired up.</p>
+               <p class="sec-sub">${esc(PLAN_LABEL[o.plan] ?? o.plan)} plan · up to ${esc(o.seatLimit)} seats · display pricing — billing isn't wired up.</p>
                <div class="plan-actions"><a class="ms-btn" href="#/org">Open organization console</a></div>`
             : `<p class="sec-sub">You're not part of an organization yet — create one for your desk, or join with an invite code.</p>
                <div class="plan-actions"><a class="ms-btn ms-btn-accent" href="#/org">Organization console</a></div>`}

@@ -13,7 +13,7 @@ import { isStarred, starredSymbols } from "./watchlist.js";
 import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, dimChip } from "./radar.js";
 
 const icon = (paths) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${/* safe: fixed path fragments from the WIDGETS table below */ paths}</svg>`;
 
 const RANGES = [["7D", 5], ["1M", 22], ["3M", 64], ["6M", 128], ["1Y", 260]];
 
@@ -35,24 +35,24 @@ const perfChip = (pct) => {
 const FX_SYMS = new Set(fxPairs().map((f) => f.sym));
 const fxRows = () => fxPairs().map((f) => `
   <div class="trow">
-    <span class="t-name">${f.pair}</span>
-    <span style="display:flex;align-items:center;gap:10px"><span class="t-val">${f.last}</span>${perfChip(f.pct)}</span>
+    <span class="t-name">${esc(f.pair)}</span>
+    <span style="display:flex;align-items:center;gap:10px"><span class="t-val">${esc(f.last)}</span>${perfChip(f.pct)}</span>
   </div>`).join("");
 
 const cashRows = () => cash.map((r) => `
   <div class="trow">
-    <span class="t-name">${r.name}<span class="t-sub">${r.sub}</span></span>
-    <span class="t-val">${r.val}<span class="t-unit"> ${r.unit}</span></span>
+    <span class="t-name">${esc(r.name)}<span class="t-sub">${esc(r.sub)}</span></span>
+    <span class="t-val">${esc(r.val)}<span class="t-unit"> ${esc(r.unit)}</span></span>
   </div>`).join("");
 
 const spreadRows = () => spreads.map((s) => {
   const dir = s.chg > 0 ? "up" : s.chg < 0 ? "down" : "flat";
   return `
   <div class="trow">
-    <span class="t-name">${s.name}<span class="t-sub">${s.sub}</span></span>
+    <span class="t-name">${esc(s.name)}<span class="t-sub">${esc(s.sub)}</span></span>
     <span style="display:flex;align-items:center;gap:10px">
-      <span class="t-val">${s.last > 0 ? "+" : ""}${s.last}<span class="t-unit"> ${s.unit}</span></span>
-      <span class="chgfill ${dir}">${arrowSvg(dir)}${s.chg > 0 ? "+" : ""}${s.chg}</span>
+      <span class="t-val">${s.last > 0 ? "+" : ""}${esc(s.last)}<span class="t-unit"> ${esc(s.unit)}</span></span>
+      <span class="chgfill ${dir}">${arrowSvg(dir)}${s.chg > 0 ? "+" : ""}${esc(s.chg)}</span>
     </span>
   </div>`;
 }).join("");
@@ -77,18 +77,18 @@ const watchRows = () => {
   const list = starredSymbols().map(bySymbol).filter(Boolean);
   if (!list.length) return `<div class="wl-empty">Star contracts from the board to build your list.</div>`;
   return `<div class="trows">${list.map((c) => `
-  <a class="trow wl-row" href="#/contract/${c.symbol}" data-wl="${c.symbol}">
-    <span class="t-name">${c.symbol}<span class="t-sub">${c.name}${c.month ? ` · ${c.month}` : ""}</span></span>
+  <a class="trow wl-row" href="#/contract/${esc(c.symbol)}" data-wl="${esc(c.symbol)}">
+    <span class="t-name">${esc(c.symbol)}<span class="t-sub">${esc(c.name)}${c.month ? ` · ${esc(c.month)}` : ""}</span></span>
     <span class="wl-vals">${wlVals(c)}</span>
   </a>`).join("")}</div>`;
 };
 
 const calRows = () => reportCalendar().map((r) => `
   <div class="cal-item" style="padding:8px 0">
-    <div class="what"><span class="name">${r.name}</span><span class="src">${r.src}</span></div>
+    <div class="what"><span class="name">${esc(r.name)}</span><span class="src">${esc(r.src)}</span></div>
     <div class="when">
       <span class="date">${r.when.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</span>
-      <span class="in">${untilLabel(r.when)}</span>
+      <span class="in">${esc(untilLabel(r.when))}</span>
     </div>
   </div>`).join("");
 
@@ -112,7 +112,7 @@ export const WIDGETS = {
       const cfg = widget.config;
       tools(el).innerHTML = `
         <select class="ms-select" data-k="root" aria-label="Commodity">
-          ${RADAR_ROOTS.map((r) => `<option value="${r}" ${r === cfg.root ? "selected" : ""}>${r} · ${bySymbol(r).name}</option>`).join("")}
+          ${RADAR_ROOTS.map((r) => `<option value="${esc(r)}" ${r === cfg.root ? "selected" : ""}>${esc(r)} · ${esc(bySymbol(r).name)}</option>`).join("")}
         </select>`;
       const draw = (read) => {
         body(el).innerHTML = `<div class="rad-w">${tiltMeter(read.composite)}<div class="rad-w-chips">${read.dims.map(dimChip).join("")}</div><p class="rad-w-adv">Mechanical synthesis · not investment advice</p></div>`;
@@ -153,10 +153,10 @@ export const WIDGETS = {
       const cfg = widget.config;
       tools(el).innerHTML = `
         <select class="ms-select" data-k="symbol" aria-label="Contract">
-          ${contracts.map((c) => `<option value="${c.symbol}" ${c.symbol === cfg.symbol ? "selected" : ""}>${c.symbol} · ${c.name}</option>`).join("")}
+          ${contracts.map((c) => `<option value="${esc(c.symbol)}" ${c.symbol === cfg.symbol ? "selected" : ""}>${esc(c.symbol)} · ${esc(c.name)}</option>`).join("")}
         </select>
         <select class="ms-select" data-k="days" aria-label="Range">
-          ${RANGES.map(([k, d]) => `<option value="${d}" ${d === +cfg.days ? "selected" : ""}>${k}</option>`).join("")}
+          ${RANGES.map(([k, d]) => `<option value="${d}" ${d === +cfg.days ? "selected" : ""}>${esc(k)}</option>`).join("")}
         </select>
         <span class="ms-live" data-live></span>`;
       const draw = () => {
@@ -200,7 +200,7 @@ export const WIDGETS = {
       const cfg = widget.config;
       tools(el).innerHTML = `
         <select class="ms-select" data-k="exchange" aria-label="Exchange">
-          ${["All", ...categories].map((x) => `<option ${x === cfg.exchange ? "selected" : ""}>${x}</option>`).join("")}
+          ${["All", ...categories].map((x) => `<option ${x === cfg.exchange ? "selected" : ""}>${esc(x)}</option>`).join("")}
         </select>`;
       const draw = () => {
         const exs = cfg.exchange === "All" ? categories : [cfg.exchange];

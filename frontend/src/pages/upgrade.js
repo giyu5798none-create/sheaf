@@ -70,7 +70,7 @@ export function render(el, params = {}) {
            </div>`
         : onTrial
         ? `<div class="pw-pay">
-             <p class="pw-pay-price">Pro trial active — <b>${trialDaysLeft()} day${trialDaysLeft() === 1 ? "" : "s"} left</b></p>
+             <p class="pw-pay-price">Pro trial active — <b>${esc(trialDaysLeft())} day${trialDaysLeft() === 1 ? "" : "s"} left</b></p>
              <p class="upgrade-fine">Your trial ends ${esc(endsDate)}, then the account returns to Free.
              Billing isn't wired up yet — when it lands, Pro is $29/mo. Cancel anytime from
              <a href="#/account">your account</a>.</p>
