@@ -343,6 +343,26 @@ def require_pro(authorization: str = Header(default=None)):
     return row
 
 
+def optional_pro(authorization: str = Header(default=None)):
+    """Soft counterpart of require_pro for endpoints that are FREE but reveal
+    EXTRA detail to Pro (radar history's per-factor breakdown). Returns the
+    user row when the caller is effectively pro, else None — never raises.
+
+    Swallowing the 401s is the point: the frontend attaches its session bearer
+    to every request, so a stale or expired token must not turn a free endpoint
+    into an error page. Anything that isn't a valid pro session simply gets the
+    free shape. Endpoints that GATE access still use require_pro."""
+    if not authorization:
+        return None
+    try:
+        token = _bearer(authorization)
+        with db.connect() as conn:
+            row = _user_for_token(conn, token)
+    except HTTPException:
+        return None
+    return row if _effective_tier(row) == "pro" else None
+
+
 @router.post("/signup", status_code=201)
 def signup(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
     _throttle_take(request, "signup")

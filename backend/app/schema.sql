@@ -180,6 +180,24 @@ CREATE TABLE IF NOT EXISTS curve_quotes (    -- listed-month chain for grain roo
   PRIMARY KEY (root, month_symbol)
 );
 
+CREATE TABLE IF NOT EXISTS radar_snapshots (  -- daily Grain Radar posture per root (F2)
+  -- DERIVED, not ingested: app/radar.py recomputes these from futures_bars,
+  -- cot_reports, psd_data, weather_daily and curve_quotes. Its math mirrors
+  -- frontend/src/radar.js — change both together (see the parity contract at
+  -- the top of radar.py). Idempotent: (root, d) upsert, so a re-run refreshes
+  -- rather than duplicates.
+  root        TEXT NOT NULL,
+  d           TEXT NOT NULL,                 -- snapshot date (a trading date, ISO)
+  score       INTEGER NOT NULL,              -- -100..+100 "tilt"; no row when nothing scored
+  band        TEXT NOT NULL,                 -- Bullish|Lean bullish|Neutral|Lean bearish|Bearish
+  coverage    INTEGER NOT NULL,              -- factors that scored, of 5 — a band change
+                                             -- across DIFFERENT coverage is a data event,
+                                             -- not a market event (see /api/radar/flips)
+  factors     TEXT NOT NULL,                 -- JSON per-factor {score, raw inputs | reason}
+  computed_at TEXT NOT NULL,
+  PRIMARY KEY (root, d)
+);
+
 CREATE TABLE IF NOT EXISTS ingest_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   source     TEXT NOT NULL,                   -- yahoo|open-meteo|nasa-power|nass

@@ -23,8 +23,8 @@ KNOWN_TABLES = frozenset({
     "agro_climate", "alerts", "climatology", "cot_reports", "crop_condition",
     "curve_quotes", "futures_bars", "ingest_log", "latest_quotes",
     "login_attempts", "news_items", "org_desks", "org_invites", "org_members",
-    "org_watchlists", "orgs", "psd_data", "report_calendar", "sessions",
-    "user_prefs", "users", "watchlists", "weather_daily",
+    "org_watchlists", "orgs", "psd_data", "radar_snapshots", "report_calendar",
+    "sessions", "user_prefs", "users", "watchlists", "weather_daily",
 })
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 

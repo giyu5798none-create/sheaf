@@ -7,7 +7,7 @@
 // Named single-line imports/exports — the share bundler requires it.
 
 import { contracts, bySymbol, reportCalendar, news } from "../data.js";
-import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, leanStrip } from "../radar.js";
+import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, leanStrip, radarFlips } from "../radar.js";
 import { renderTopMovers, renderHeatmap, sessionInfo, tpanelHead, asOfLine } from "../components.js";
 import { formatPrice, formatPct, direction, monthTag, esc, newsAgo } from "../format.js";
 import { currentUser } from "../auth.js";
@@ -42,6 +42,41 @@ function radarRow(read) {
       </span>
       <span class="dash-rrow-bot">${tiltMeter(read.composite, { compact: true })}${leanStrip(read)}</span>
     </a>`;
+}
+
+// Recent posture changes across the complex (server snapshots — F2). THREE
+// distinct states, deliberately: rows, an honest "nothing changed" (which is
+// real market information, not an error), and an unavailable feed. Collapsing
+// the last two would put words in the market's mouth.
+const FLIP_DAYS = 30;
+
+function flipRows(list) {
+  if (list === null) return `<div class="dash-empty">Recent posture changes need the live backend.</div>`;
+  if (!list.length) {
+    return `<div class="dash-flip-quiet">
+      <b>No posture changes in ${FLIP_DAYS} days.</b>
+      <span>Every grain has held its read — a quiet market is a market call too.</span>
+    </div>`;
+  }
+  return `<div class="trows">${list.slice(0, 6).map((f) => {
+    const c = bySymbol(f.root);
+    const dir = f.score > f.from_score ? "up" : f.score < f.from_score ? "down" : "flat";
+    return `
+    <a class="trow dash-flip" href="#/radar" data-root="${esc(f.root)}" title="Open ${esc(c ? c.name : f.root)} in Grain Radar">
+      <span class="t-name">${esc(f.root)}<span class="t-sub">${esc(f.from_band)} → ${esc(f.to_band)}</span></span>
+      <span class="cash-vals">
+        <span class="t-val ${esc(dir)}">${f.score > 0 ? "+" : ""}${esc(f.score)}</span>
+        <span class="cash-basis">${esc(flipDate(f.date))}</span>
+      </span>
+    </a>`;
+  }).join("")}</div>`;
+}
+
+// "Jul 22" — the snapshot date, short. Noon-anchored so the local date can't
+// slide a day against the server's ISO date.
+function flipDate(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${new Date(y, m - 1, d, 12).getDate()}`;
 }
 
 function watchRows() {
@@ -87,6 +122,11 @@ export function render(el) {
         <div class="dash-radar" id="dash-radar">${RADAR_ROOTS.map((r) => radarRow(radarSync(r))).join("")}</div>
       </section>
 
+      <section class="tpanel" aria-label="Recent posture flips">
+        ${tpanelHead("Posture flips", `changes in the last ${FLIP_DAYS} days`, `<a class="tp-link" href="#/radar">radar ↗</a>`)}
+        <div id="dash-flips"><div class="dash-empty">Loading recent posture changes…</div></div>
+      </section>
+
       <section class="tpanel" aria-label="Top movers">
         ${tpanelHead("Top movers", "% vs settle", `<a class="tp-link" href="#/markets">board ↗</a>`)}
         <div id="dash-movers"></div>
@@ -128,6 +168,16 @@ export function render(el) {
   }).catch(() => { /* sync row stands */ });
   RADAR_ROOTS.forEach(enrichRadar);
 
+  const paintFlips = () => radarFlips(FLIP_DAYS).then((list) => {
+    if (sig?.aborted) return;
+    const host = el.querySelector("#dash-flips");
+    if (host) host.innerHTML = flipRows(list);
+  }).catch(() => {
+    const host = el.querySelector("#dash-flips");
+    if (host) host.innerHTML = flipRows(null);
+  });
+  paintFlips();
+
   // Live: throttled redraws + in-place radar price patch.
   const redrawMovers = throttled(() => renderTopMovers(el.querySelector("#dash-movers"), contracts), 1000);
   const redrawHeat = throttled(() => renderHeatmap(el.querySelector("#dash-heat"), contracts), 1000);
@@ -145,6 +195,10 @@ export function render(el) {
   window.addEventListener("gf:data", (ev) => {
     if (ev.detail.scope === "news") { const w = el.querySelector("#dash-wire"); if (w) w.innerHTML = wireRows(); }
     if (ev.detail.scope === "regions") RADAR_ROOTS.forEach(enrichRadar); // weather is a Radar factor
+    // Momentum comes from daily bars, which start out SIMULATED and are
+    // replaced per symbol as live.js fetches the real history — recompute that
+    // root, or the snapshot keeps a posture the Radar page and API disagree with.
+    if (ev.detail.scope === "bars" && RADAR_ROOTS.includes(ev.detail.symbol)) enrichRadar(ev.detail.symbol);
   }, { signal: sig });
   window.addEventListener("gf:watchlist", () => { const w = el.querySelector("#dash-watch"); if (w) w.innerHTML = watchRows(); }, { signal: sig });
 

@@ -9,7 +9,7 @@
 // instantly from radarSync() (momentum + weather), then computeRadar() fills the
 // backend-fed factors. Named single-line imports/exports — the share bundler rule.
 
-import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, sparkline, leanStrip } from "../radar.js";
+import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, sparkline, leanStrip, radarFlips } from "../radar.js";
 import { bySymbol, dailyBars, reportCalendar, news, liveSymbols } from "../data.js";
 import { esc, formatPrice, formatPct, direction, monthTag, arrowSvg, newsAgo } from "../format.js";
 import { asOfLine } from "../components.js";
@@ -24,13 +24,65 @@ const leanDir = (score) => (score == null ? "na" : score > 0.05 ? "up" : score <
 const tiltDir = (tilt) => (tilt == null ? "flat" : tilt > 11 ? "up" : tilt < -11 ? "down" : "flat");
 const tiltNum = (tilt) => (tilt == null ? "—" : (tilt > 0 ? "+" : "") + esc(tilt));
 
+/* ---------- posture flips (server snapshots — the app has no memory) ---------- */
+
+const FLIP_WINDOW_DAYS = 7;
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// Whole days between a snapshot date and today. Both sides are anchored at
+// local noon so a DST shift or a UTC-vs-local boundary can't slide the count.
+function flipAgeDays(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const then = new Date(y, m - 1, d, 12);
+  const now = new Date();
+  return Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) - then) / 86400000);
+}
+
+function flipWhen(iso) {
+  const age = flipAgeDays(iso);
+  if (age <= 0) return "today";
+  if (age === 1) return "yesterday";
+  const [y, m, d] = iso.split("-").map(Number);
+  return DAYS[new Date(y, m - 1, d, 12).getDay()];
+}
+
+// "Flipped Mon · Neutral → Lean bullish". Absent when there's no recent flip —
+// silence, never a claim that nothing moved (see radarFlips' null contract).
+//
+// The bands come from the server's daily snapshot, which always scores every
+// factor the DATA allows. A free account's live read is deliberately narrower
+// (positioning/fundamentals/curve are Pro), so its tilt can legitimately differ
+// from the flip's — the title says which posture this is so the two numbers
+// sitting side by side never read as the product contradicting itself.
+function flipChip(flip, read) {
+  if (!flip) return "";
+  const dir = flip.score > flip.from_score ? "up" : flip.score < flip.from_score ? "down" : "flat";
+  const cov = read ? read.composite.coverage : null;
+  const scope = cov != null && cov < flip.coverage
+    ? ` Scored from ${esc(flip.coverage)} factors; your view shows ${esc(cov)}.`
+    : "";
+  return `<span class="rad-flip rad-${esc(dir)}" title="Posture change on ${esc(flip.date)}, from Sheaf's daily snapshot.${scope}">
+    <b>Flipped ${esc(flipWhen(flip.date))}</b> · ${esc(flip.from_band)} → ${esc(flip.to_band)}</span>`;
+}
+
+// The focus panel's one line of context under the chip. When the reader's live
+// coverage is narrower than the snapshot's, say so plainly — a free account
+// comparing its own tilt against the flip deserves the reason, not a mystery.
+function flipScopeNote(flip, read) {
+  const cov = read ? read.composite.coverage : null;
+  if (cov != null && cov < flip.coverage) {
+    return `Sheaf's daily snapshot scored this from ${flip.coverage} factors; your view shows ${cov}, so the tilt above can differ.`;
+  }
+  return "Posture changed from the previous session's snapshot — the factor detail below is today's.";
+}
+
 /* ---------- left: scan-list row ---------- */
 
-function rowHtml(read, selected) {
+function rowHtml(read, selected, flip) {
   const c = read.contract;
   const cmp = read.composite;
   return `
-  <article class="rad-row${selected ? " sel" : ""}" data-root="${esc(read.root)}" tabindex="0" role="button" aria-pressed="${selected ? "true" : "false"}" aria-label="${esc(read.name)} — ${esc(cmp.band)} ${tiltNum(cmp.tilt)}">
+  <article class="rad-row${selected ? " sel" : ""}" data-root="${esc(read.root)}" tabindex="0" role="button" aria-pressed="${selected ? "true" : "false"}" aria-label="${esc(read.name)} — ${esc(cmp.band)} ${tiltNum(cmp.tilt)}${flip ? `, flipped ${esc(flipWhen(flip.date))} from ${esc(flip.from_band)}` : ""}">
     <div class="rad-row-top">
       <span class="rad-row-id"><b class="sym">${esc(read.root)}</b><span class="rad-row-name">${esc(read.name)}${monthTag(c)}</span></span>
       <span class="rad-row-px"><span class="rad-px" data-f="last">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}" data-f="pct">${formatPct(c.pct)}</span></span>
@@ -39,6 +91,7 @@ function rowHtml(read, selected) {
       <span class="rad-row-tilt"><span class="rad-row-band">${esc(cmp.band)}</span><span class="rad-row-num">${tiltNum(cmp.tilt)}</span></span>
       ${leanStrip(read)}
     </div>
+    ${flip ? `<div class="rad-row-flip">${flipChip(flip, read)}</div>` : ""}
   </article>`;
 }
 
@@ -84,7 +137,7 @@ function newsList(read) {
   return `<ul class="rad-news">${items.map((n) => `<li><time>${esc(newsAgo(n))}</time><span>${esc(n.h)}</span></li>`).join("")}</ul>`;
 }
 
-function focusHtml(read) {
+function focusHtml(read, flip) {
   const c = read.contract;
   const hasSeries = Array.isArray(read.series) && read.series.length >= 2;
   return `
@@ -100,6 +153,7 @@ function focusHtml(read) {
       ${tiltMeter(read.composite)}
     </div>
     <p class="rad-focus-sentence">${esc(compositeSentence(read))}</p>
+    ${flip ? `<div class="rad-focus-flip">${flipChip(flip, read)}<span class="rad-flip-sub">${esc(flipScopeNote(flip, read))}</span></div>` : ""}
     <div class="rad-factors">${read.dims.map(factorRow).join("")}</div>
     <div class="rad-detail-grid">
       <section class="rad-viz" aria-label="Managed-money net position history">
@@ -144,13 +198,14 @@ export function render(el, params = {}) {
   const list = el.querySelector("#rad-list");
   const focus = el.querySelector("#rad-focus");
   const reads = new Map(RADAR_ROOTS.map((root) => [root, radarSync(root)]));
+  const flips = new Map(); // root → its most recent flip inside the window
 
   function paintRow(root) {
     const row = list.querySelector(`.rad-row[data-root="${root}"]`);
-    if (row) row.outerHTML = rowHtml(reads.get(root), root === radState.root);
+    if (row) row.outerHTML = rowHtml(reads.get(root), root === radState.root, flips.get(root));
   }
   function paintFocus() {
-    focus.innerHTML = focusHtml(reads.get(radState.root));
+    focus.innerHTML = focusHtml(reads.get(radState.root), flips.get(radState.root));
     drawPrice(radState.root);
   }
   function drawPrice(root) {
@@ -181,15 +236,34 @@ export function render(el, params = {}) {
   // Enrich the backend-fed factors; repaint each row (and the focus if selected)
   // as it lands. radar.js caches COT/PSD/curve so a re-run only recomputes the
   // in-memory factors. (`preview` is never set for the free radar route.)
-  function enrichAll() {
-    RADAR_ROOTS.forEach((root) => computeRadar(root).then((read) => {
+  function enrichOne(root) {
+    return computeRadar(root).then((read) => {
       if (sig?.aborted) return;
       reads.set(root, read);
       paintRow(root);
       if (root === radState.root) paintFocus();
-    }).catch(() => { /* row keeps its sync read; factors show "—"/"needs live backend" */ }));
+    }).catch(() => { /* row keeps its sync read; factors show "—"/"needs live backend" */ });
+  }
+  function enrichAll() {
+    RADAR_ROOTS.forEach(enrichOne);
   }
   if (!params.preview) enrichAll();
+
+  // Recent posture changes (server snapshots). Free for every tier, and purely
+  // additive: a null feed leaves every row exactly as it is.
+  if (!params.preview) {
+    radarFlips().then((list) => {
+      if (sig?.aborted || !list) return;
+      for (const f of list) {
+        if (flipAgeDays(f.date) > FLIP_WINDOW_DAYS) continue;
+        const seen = flips.get(f.root);
+        if (!seen || f.date > seen.date) flips.set(f.root, f);
+      }
+      if (!flips.size) return; // nothing recent — don't repaint for nothing
+      flips.forEach((_f, root) => paintRow(root));
+      if (flips.has(radState.root)) paintFocus();
+    }).catch(() => { /* flips are additive — the board stands without them */ });
+  }
 
   // Live ticks → patch the row's price cells in place (no recompute).
   window.addEventListener("gf:tick", (ev) => {
@@ -204,8 +278,20 @@ export function render(el, params = {}) {
     if (pct) { pct.className = `pct ${direction(c.chg)}`; pct.textContent = formatPct(c.pct); }
   }, { signal: sig });
 
-  // A live weather refresh can move a posture — re-enrich (cached fetches).
-  window.addEventListener("gf:data", (ev) => { if (ev.detail.scope === "regions" && !params.preview) enrichAll(); }, { signal: sig });
+  // Data that MOVES a posture → recompute it. Both cases matter:
+  //   regions — a weather refresh feeds the weather factor.
+  //   bars    — momentum is computed from daily bars, and at first paint those
+  //             are still the SIMULATED fixture history: live.js swaps in the
+  //             real ~260 bars per symbol asynchronously. Without this the page
+  //             keeps a posture derived from simulated history all session, and
+  //             then contradicts both the flip feed and /api/radar/history.
+  //             (Price ticks deliberately do NOT recompute — they only patch
+  //             the price cells; a 300ms micro-tick can't move a factor.)
+  window.addEventListener("gf:data", (ev) => {
+    if (params.preview) return;
+    if (ev.detail.scope === "regions") enrichAll();
+    else if (ev.detail.scope === "bars" && RADAR_ROOTS.includes(ev.detail.symbol)) enrichOne(ev.detail.symbol);
+  }, { signal: sig });
 
   // Cheap 1 Hz "as of" repaint (markets-board idiom).
   const asof = el.querySelector("#rad-asof");

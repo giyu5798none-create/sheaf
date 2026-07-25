@@ -3,6 +3,136 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · F2 — Posture snapshots + the flip feed
+
+The Radar computed a posture and forgot it on reload, so a *change* of posture —
+the thing a trader would actually forward to a colleague — was invisible. The
+backend now records one posture per grain per session in `radar_snapshots`,
+serves the history and the flips, and the UI marks recent flips on the Radar
+page and lists them on the dashboard.
+
+`backend/app/radar.py` is a hand-written Python MIRROR of the arithmetic in
+`frontend/src/radar.js`. Both files open with a pointer to the other and the
+same instruction — change them together — because nothing mechanical can keep
+them in step without a build step. `backend/tests/test_radar.py` is that
+mechanism: 30 tests encoding the spec as hand-computed constants.
+
+### Where the prompt was stale
+
+"bars history ~3mo" — bars hold a **full year** (253 rows/root, 2025-07-17
+onward). The larger correction: the prompt says the backend can "reconstruct
+posture history" from bars, cot_reports, psd_data, weather and curve_quotes,
+but **psd_data and curve_quotes are upsert-in-place current-state tables** — one
+`fetched_at`, no history at all. So a backfill can only honestly score the
+factors that *have* a past: momentum (a year of bars), positioning (3y of real
+weekly report dates) and weather (obs from 2026-06-16). Everything else is
+`null` before its first fetch, and each row records its own `coverage`.
+
+### Decisions worth knowing
+
+**Gating.** History bands + scores are FREE; the per-factor breakdown is Pro
+(new `optional_pro` dependency — it returns None instead of raising, so a stale
+bearer can't turn a free endpoint into an error page). The flips feed is FREE
+in full: it is the piece that markets the product, and gating it would gate the
+marketing. Documented in both route docstrings.
+
+**A band change across different coverage is NOT a flip.** A feed arriving or
+dropping out moves the average, but that is a data event, and reporting it as a
+market signal would be a fabricated claim. This is not hypothetical — it
+suppressed exactly 8 would-be flips on the real backfill, every one sitting on
+a data-era boundary (2026-06-16 weather obs, 2026-07-20 PSD arrival). Without
+it the feature would have launched announcing "KE flipped Lean bearish → Lean
+bullish" when a weather feed had merely come online.
+
+**The current session sees current-state tables; history does not.** Found by
+verifying rather than reasoning: `curve_quotes` is always fetched *after* the
+session it describes, so a plain `seen <= d` test made the curve factor
+permanently invisible and the API served a 4-factor posture while the page
+showed 5. The newest row is now computed with `current=True` (curve, PSD and
+unbounded weather apply, matching what the browser reads live); older dates stay
+strictly as-of, and `compute()` never rewrites a row once it stops being
+current — otherwise yesterday's posture would silently lose a factor tomorrow
+and manufacture a coverage change the flip feed reads as data. Both properties
+have regression tests.
+
+**Rounding is part of the contract.** Python's `round()` matches neither JS
+rule, and the two JS rules are not the same as each other: `Math.round` ties
+toward +Infinity (`-11.5 → -11`) while `toFixed` ties *away from zero*
+(`(-0.125).toFixed(2) === "-0.13"`) because it takes the absolute value before
+rounding. I hand-derived both backwards at first; the fix came from asking a
+real engine. `js_round`/`fixed2` use exact `Decimal` arithmetic and were
+differential-tested against JavaScriptCore over 3,202 values, 0 mismatches.
+Wrong rounding is not a cosmetic off-by-one — a mean of -0.115 rounds to -11
+(Neutral) under JS and -12 (**Lean bearish**) under Python: a different
+published band.
+
+### Two real defects found while verifying
+
+1. **The Radar page kept a posture computed from SIMULATED bars all session.**
+   `live.js` swaps the fixture history for the real ~260 bars per symbol and
+   announces `gf:data {scope:"bars"}`, but the page only re-enriched on
+   `scope:"regions"`. Momentum is computed from those bars, so the rendered
+   posture silently disagreed with both the API and its own later state — a
+   pre-existing bug that F2 turned into a visible contradiction (a chip reading
+   "→ Bullish" beside a row still reading "Lean bullish"). Both the Radar page
+   and the dashboard now recompute the affected root on that event. Price ticks
+   deliberately do not recompute: a 300 ms micro-tick cannot move a factor.
+
+2. **A free account's flip chip contradicted its own tilt.** Flips come from
+   the canonical full-factor snapshot while a free user's live read is narrowed
+   by A1's server-side gating, so ZO showed "Bearish -100" beside "flipped to
+   Lean bearish". Not drift — different factor sets. The chip and the focus line
+   now state the snapshot's factor count against the reader's whenever they
+   differ ("scored from 2 factors; your view shows 1"), so two honest numbers
+   side by side never read as the product contradicting itself. F3 re-gates the
+   free tier's Radar and should revisit this.
+
+### Verified
+
+`pytest` 114 green (84 + 30 new), and a mutation probe broke the spec ten ways
+(banker's rounding, the toFixed tie rule, exports back in world stocks-to-use,
+the COT publication lag, a band threshold, the MIN_COT gate, weather scoring 0
+for no data, a dropped momentum leg, the coverage rule, the Pro breakdown
+leaking) — **10/10 caught**. On live data: bootstrap backfilled 2024 snapshots
+over 2025-07-17→2026-07-24, coverage lands 5 for ZC/ZW/KE/ZS, 4 for ZM/ZL (no
+PSD sheet), 3 for ZO/ZR (no PSD, no tracked region) exactly as the spec
+predicts, and ZC's 20.9% / wheat's 33.2% world stocks-to-use match the
+council-review-corrected client figures. **The rendered page and the API's
+today-snapshot agree on all 8 grains, tilt and band, with zero per-factor
+divergence.** Browser walk on both tiers with no console errors; all three
+dashboard states confirmed (rows / the honest "No posture changes in 30 days"
+rendered as information, not an error / "needs the live backend"); no
+horizontal overflow at 375px; share bundle regenerated (52 modules, snapshot
+build embeds the flips) and the offline copy reproduces every tilt identically.
+Throwaway QA accounts deleted.
+
+### The prompt's VERIFY block, run literally
+
+1. **Job triggered manually** via the C2-gated lever — `POST /api/refresh/radar`
+   → `["ok","2026-07-24→2026-07-24",8]`; table holds **2056 rows,
+   2025-07-17→2026-07-24**, total unchanged across the run (upsert, not
+   duplicate), and the run is logged in `ingest_log` like any other source.
+2. **API returns history + flips.** Anonymous `/api/radar/history?root=ZC` →
+   62 points, `detail: bands`, `factors` withheld; the same call with a Pro
+   bearer → `detail: full` with all five factor scores. `/api/radar/flips` →
+   21 flips in 30 days. Guards: unknown root 404, `days=9999` clamps (365-day
+   window / 90 for flips), and a junk bearer on the free endpoint still 200s.
+   The served numbers hand-check: (0 + 0.5064 + 0.26 + 0.35 − 0.59) / 5 × 100
+   = 10.53 → **11, Neutral**, exactly the stored row.
+3. **UI shows flip markers and the dashboard strip.** Four rows carry markers
+   (ZW/KE "Flipped Wed · Lean bullish → Bullish", ZM "Flipped Thu · Lean
+   bullish → Bullish", ZO "Flipped Thu · Lean bullish → Lean bearish"), the
+   focus panel carries the flip line, and the dashboard's "Posture flips" panel
+   lists 6 changes, each deep-linking to `#/radar`. No console errors.
+4. **pytest parity cases green** — 18 spec/parity cases, 30 in the file, 114
+   across the suite.
+5. **Page and API agree for all 8 grains on live data.** Comparing the RENDERED
+   DOM (not a recomputation) against `/api/radar/history` for 2026-07-24:
+   ZC 11 Neutral · ZW 45 Bullish · KE 47 Bullish · ZS 45 Bullish · ZM 49
+   Bullish · ZL 33 Lean bullish · ZO −30 Lean bearish · ZR 37 Lean bullish —
+   identical tilt, identical band, and **zero per-factor divergence** on all
+   forty factor comparisons.
+
 ## 2026-07-25 · The share build states its own sandbox tier (adjacent to E4/F1)
 
 Flagged during E4, decided now. `demoSession()` read

@@ -19,7 +19,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import db
+from . import db, radar
 from .auth import purge_expired_sessions, purge_stale_attempts
 from .ingestion import base
 from .ingestion.connectors import (yahoo_futures, open_meteo, nasa_power, nass_quickstats,
@@ -48,11 +48,17 @@ SOURCES = {
     "cot": [("cot", cftc_cot.fetch)],
     "psd": [("psd", usda_psd.fetch)],
     "curve": [("curve", curve_chain.fetch)],
+    # DERIVED, not ingested — radar.compute reads the tables the entries above
+    # fill rather than any upstream. It lives in SOURCES anyway (unlike the
+    # sessions_cleanup job) because it writes data rows the UI serves, so it
+    # wants the same ingest_log audit trail and the /api/refresh demo lever.
+    # LAST on purpose: refresh("all") runs it after the feeds it depends on.
+    "radar": [("radar", radar.compute)],
 }
 
 # ingest_log source keys (for _ingest 'source' arg) differ from registry keys.
 _SOURCE_KEY = {"weather": "open-meteo", "power": "nasa-power", "nass": "nass", "news": "gdelt",
-               "cot": "cot", "psd": "psd", "curve": "curve"}
+               "cot": "cot", "psd": "psd", "curve": "curve", "radar": "radar"}
 
 
 def refresh(source):
@@ -154,6 +160,12 @@ async def _curve_job():
     await _to_thread(_ingest, "curve", "curve", curve_chain.fetch)
 
 
+async def _radar_job():
+    # Derived from the other sources, so it runs after them: EOD bars land
+    # 20:15 CT and the COT release is fetched 19:30 CT on Fridays.
+    await _to_thread(_ingest, "radar", "radar", radar.compute)
+
+
 async def _sessions_job():
     # C1 hygiene: the lazy purge in _user_for_token only catches tokens that
     # get presented again — sweep the abandoned ones daily. C6 rides along:
@@ -195,6 +207,9 @@ async def _bootstrap_job():
     if _table_empty("psd_data"):  # monthly data; skips cleanly w/o FAS key
         await _to_thread(_ingest, "psd", "psd", usda_psd.fetch)
     await _to_thread(_ingest, "nass", "nass", nass_quickstats.fetch)  # skips cleanly w/o key
+    # LAST: derived from everything above. On a fresh DB this backfills the
+    # posture history; afterwards it just brings the newest date up to date.
+    await _to_thread(_ingest, "radar", "radar", radar.compute)
 
 
 def start_scheduler():
@@ -223,6 +238,10 @@ def start_scheduler():
                   id="psd", max_instances=1, coalesce=True)
     sched.add_job(_curve_job, IntervalTrigger(minutes=30), id="curve",
                   max_instances=1, coalesce=True)
+    # Posture snapshots: after the EOD bars cron (20:15 CT) and the Friday COT
+    # fetch (19:30 CT), so each day's row is computed from that day's settles.
+    sched.add_job(_radar_job, CronTrigger(hour=21, minute=0, timezone="America/Chicago"),
+                  id="radar", max_instances=1, coalesce=True)
     # Session hygiene (C1) — not an ingestion source, so it lives outside
     # SOURCES; daily off-peak UTC like the other maintenance crons.
     sched.add_job(_sessions_job, CronTrigger(hour=7, minute=30, timezone="UTC"),

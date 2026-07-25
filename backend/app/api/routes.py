@@ -4,15 +4,16 @@ SQLite — ingestion happens in the scheduler / refresh endpoint.
 
 Tiers: quotes/bars/news/regions/meta/health are the free surface; COT, S&D and
 curve are Pro, enforced HERE via require_pro (the frontend gate is UX, not
-authorization)."""
+authorization). Radar history/flips are free too, but history hands the
+per-factor breakdown only to Pro — a soft split via optional_pro."""
 import hmac
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from .. import config, db
-from ..auth import require_pro
+from .. import config, db, radar
+from ..auth import optional_pro, require_pro
 from ..symbols import YAHOO, LIVE_SYMBOLS
 from ..regions import REGIONS
 from ..ingestion.connectors.cftc_cot import MARKETS as COT_MARKETS
@@ -273,6 +274,72 @@ def curve(root: str):
                    "last": r["last"], "prevSettle": r["prev_settle"]} for r in rows],
         "fetchedAt": rows[-1]["fetched_at"] if rows else None,
     }
+
+
+@router.get("/radar/history")
+def radar_history(root: str = "ZC", days: int = 90, pro=Depends(optional_pro)):
+    """Daily Grain Radar posture history for one root, oldest first.
+
+    GATING (deliberate, and consistent with the tier strategy): the BAND and
+    score history are FREE — knowing that corn has been leaning bullish for
+    three weeks is the hook that makes the Radar worth returning to, and it is
+    the shareable artifact. The per-factor BREAKDOWN is Pro: that is the
+    analytical layer Sheaf sells, so `factors` is attached only for callers
+    with an effective pro tier (optional_pro → free shape for everyone else,
+    including expired sessions, rather than a 401 on a free endpoint).
+
+    Postures are computed by app/radar.py, which mirrors frontend/src/radar.js
+    — see the parity contract there before changing either."""
+    root = root.upper()
+    if root not in radar.ROOTS:
+        raise HTTPException(404, f"unknown root {root}")
+    days = max(1, min(days, 365))
+    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT d, score, band, coverage, factors FROM radar_snapshots "
+            "WHERE root = ? AND d >= ? ORDER BY d", (root, since)).fetchall()
+    series = []
+    for r in rows:
+        item = {"d": r["d"], "score": r["score"], "band": r["band"], "coverage": r["coverage"]}
+        if pro:
+            item["factors"] = json.loads(r["factors"])
+        series.append(item)
+    return {"root": root, "source": "radar", "of": len(radar.DIM_ORDER),
+            "detail": "full" if pro else "bands", "series": series}
+
+
+@router.get("/radar/flips")
+def radar_flips(days: int = 30):
+    """Posture CHANGES across the grain complex, newest first — the retention
+    hook, and FREE by design: it is the piece a trader forwards to a colleague,
+    so putting it behind the paywall would gate the thing that markets the
+    product. (Pro sells the factor detail behind each flip, via radar/history.)
+
+    A flip is only emitted when the two adjacent snapshots scored the SAME
+    NUMBER of factors. A band change that coincides with a coverage change is
+    a data event — a feed arriving or dropping out moved the average, not the
+    market — and reporting it as a market signal would be exactly the kind of
+    fabricated claim the rest of the product refuses to make. Notably this
+    also keeps the backfill's coverage eras (2 factors → 3 → 4 → 5 as sources
+    came online) from printing a wave of false flips on day one."""
+    days = max(1, min(days, 90))
+    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT root, d, score, band, coverage FROM radar_snapshots "
+            "WHERE d >= ? ORDER BY root, d", (since,)).fetchall()
+    flips = []
+    prev = {}
+    for r in rows:
+        p = prev.get(r["root"])
+        if p and p["band"] != r["band"] and p["coverage"] == r["coverage"]:
+            flips.append({"date": r["d"], "root": r["root"], "from_band": p["band"],
+                          "to_band": r["band"], "score": r["score"],
+                          "from_score": p["score"], "coverage": r["coverage"]})
+        prev[r["root"]] = r
+    flips.sort(key=lambda f: (f["date"], f["root"]), reverse=True)
+    return {"source": "radar", "days": days, "flips": flips}
 
 
 @router.get("/meta")

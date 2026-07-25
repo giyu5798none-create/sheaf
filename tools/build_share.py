@@ -49,7 +49,10 @@ def fetch_snapshot(api="http://127.0.0.1:8000", token=None):
         except Exception as e:
             print(f"  snapshot skip {path}: {e}")
 
-    for p in ["/api/quotes", "/api/regions", "/api/news?limit=30", "/api/cot", "/api/health", "/api/meta"]:
+    # Keys must match the getJSON paths EXACTLY — live.js resolves the snapshot
+    # by string, so "?days=30" here has to be the same literal radar.js sends.
+    for p in ["/api/quotes", "/api/regions", "/api/news?limit=30", "/api/cot", "/api/health",
+              "/api/meta", "/api/radar/flips?days=30"]:
         add(p)
     for root in roots:
         add(f"/api/cot/{root}")

@@ -77,6 +77,18 @@ const cotSeries = (root) => cachedGet(`cot:${root}`, `/api/cot/${root}`);
 const sndFetch = (commodity) => cachedGet(`snd:${commodity}`, `/api/snd/${commodity}`);
 const curveFetch = (root) => cachedGet(`curve:${root}`, `/api/curve/${root}`);
 
+// Posture CHANGES from the server's daily snapshots (F2) — the app has no
+// memory of yesterday, so flips can only come from the backend. Free for every
+// tier: this is the piece a trader forwards to a colleague.
+// Returns an ARRAY (possibly empty — "no flips" is real market information) or
+// NULL when the feed is unavailable. Callers must keep those apart: rendering
+// "no posture changes" because a fetch failed would be a fabricated claim.
+export async function radarFlips(days = 30) {
+  const data = await cachedGet(`flips:${days}`, `/api/radar/flips?days=${days}`);
+  if (!data || data === GATED || !Array.isArray(data.flips)) return null;
+  return data.flips;
+}
+
 /* ---------- small math + formatters (local siblings of positioning/snd) ---------- */
 
 // Percentile rank of v within values, 0..1 (fraction strictly below + half the
@@ -127,6 +139,15 @@ const clamp1 = (x) => Math.max(-1, Math.min(1, x));
 /* ---------- the five dimension calculators ---------- */
 // Each returns { key, label, score:(-1..1)|null, value, note, source, mode }.
 // score is the BULLISH contribution; null = factor unavailable (shown as "—").
+//
+// ⚠️ PARITY CONTRACT — backend/app/radar.py is a Python MIRROR of the math
+// below (factor scores, the composite mean, the band thresholds in bandFor).
+// It computes the daily snapshots that /api/radar/history and /api/radar/flips
+// serve, so if the two drift the product contradicts itself: this page would
+// say "Lean bullish +15" while the flip feed reports a change to Neutral.
+// CHANGE BOTH FILES TOGETHER, and mind that Python's round() matches NEITHER
+// Math.round nor toFixed. backend/tests/test_radar.py encodes the arithmetic
+// as hand-checked cases and is the guard against silent divergence.
 
 function momentumDim(c) {
   const bars = dailyBars(c.symbol);
