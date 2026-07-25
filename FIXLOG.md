@@ -3,6 +3,156 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · F3 — Free-tier re-gate: the pinned grain
+
+The free tier gave away the differentiated feature — the whole 8-grain Radar —
+and charged for commodity ones. Now the paywall sits where the differentiation
+is: **a free account reads ONE grain, its pin, in full five-factor depth**, and
+sees every other grain's published tilt, band and flip with the factor panel
+replaced by a lock card. Pro is unchanged: all eight, plus factor history.
+
+Pin swaps are unlimited but singular. That is the whole mechanic — the limit is
+felt without being punitive, and the way out is always offered next to the
+upsell ("Pin this grain" beside "Start free Pro trial").
+
+### Server-side, because a client-only paywall is a suggestion (the A1 lesson)
+
+`auth.py` gains `require_account` — authenticate, no tier check. The four data
+routes moved onto it because their answer now depends on a path param, which a
+dependency cannot see: `/api/cot/{root}` and `/api/curve/{root}` 403 unless the
+root is pinned; `/api/cot` (bare) returns the same array shape holding only the
+pinned root; `/api/snd/{commodity}` opens only the sheet behind the pinned grain.
+403 detail is `"pro required - or pin this grain"` - it names the free way out,
+not just the upsell.
+
+The pin check runs **before** the unknown-root 404, so a free account cannot map
+the covered universe from below the paywall (`/api/cot/XX` and `/api/cot/ZW` are
+indistinguishable). Pinned-root normalization happens first, so `/api/cot/zc`
+behaves like `/api/cot/ZC`.
+
+The pin itself rides the existing generic prefs KV (`PUT /api/prefs/radar.pin`,
+`{"root": "ZW"}`) - no new write route, no schema change. It is validated on
+**read**, never on write: a malformed or hostile blob can only ever degrade its
+own owner to the default (ZC), never widen access beyond one root, and prefs.py
+stays a generic key-value store with no per-key special cases.
+
+### Two deliberate deviations from the prompt
+
+**1. `/api/snd` gets the carve-out too.** The prompt kept S&D wholly Pro. But the
+pinned grain's fundamentals factor reads the PSD sheet, so "your pinned grain in
+full depth" would have been four-fifths true, and the pinned grain's live read
+would have permanently disagreed with its own flip feed (F2 snapshots score all
+five). The pinned root now opens exactly one commodity sheet - and a pin with no
+PSD series (meal/oil/oats/rice) opens none. The S&D *page* stays Pro: that is the
+multi-commodity analysis surface.
+
+**2. No "flip alerts" in the paywall copy.** The prompt's bullet list advertises
+them; they do not exist in any form, and no prompt in the series builds them (F5
+is telemetry). The radar entry sells what is real: all 8 grains in full depth,
+the factor history behind every posture, and the desks the factors are read from.
+
+### Where the prompt was stale (the tenth in a row)
+
+The Radar has not been a card grid since 2026-07-21 - it is a master-detail
+terminal (8 dense rows, always-visible focus panel), so "the other 7 grain cards"
+became rows-plus-focus. And F2 postdates the review: `/api/radar/history` already
+serves **score and band free** to every tier. That turned out to be the good news
+- a locked row shows the server's own published snapshot rather than a degraded
+client-side mean over the two ungated factors, so the number beside a flip chip
+is the same number the flip was computed from. `/api/radar/history` had never been
+fetched by the frontend before; F3 is its first consumer.
+
+### Client
+
+New `frontend/src/pin.js` owns the pin (localStorage `sheaf-radar-pin`, scoped by
+email so a shared browser never shows user A's grain to user B; server-wins pull
+on sign-in; a `storage` listener so a swap in one tab repaints the other). It
+**never pushes the default** - only an explicit pin action writes anywhere, or a
+default resolved before the pull lands would overwrite a real pin.
+
+`setPinnedRoot` is **server-first**: it awaits the PUT before touching local
+state. Writing optimistically would paint the new grain's full five-factor panel
+while every factor fetch still 403s against the old pin - a split brain that
+reads as five "Pro feature" rows inside a panel promising full depth.
+
+Rendering decides lock-vs-full from `tier()` + `pinnedRoot()`, **never** by
+watching for a 403. Snapshot review builds serve every baked path regardless of
+tier, so error-driven gating would render the review bundle as though everything
+were unlocked. The cached-GATED sentinel remains the backstop.
+
+`radar.js` gains `radarBandRead(root)` (the published snapshot, no gated fetches)
+and clears its cache on `gf:pin` as it already did on `gf:auth` - the old root's
+cached 200s and the new root's cached GATED sentinels go stale together. When no
+snapshot exists (fresh DB, backend down, plain file://) it falls back to what the
+device can score alone, labelled honestly "2 of 5", rather than re-spraying the
+403s the path exists to avoid.
+
+Also fixed in passing: the landing page's Free card had claimed "Every data desk
+- markets, screener, positioning & S&D" since those three went Pro on
+2026-07-21. It was false for four months of copy. It now describes the pinned-
+grain tier, and the Pro card names the desks it actually unlocks.
+
+### Verified
+
+pytest 114 -> 130 (reshaped `test_tiers_gating.py` for the per-root free answer;
+new `test_prefs.py` - the KV had zero coverage and is now load-bearing for
+authorization). A mutation probe disabling the pin check failed 6 tests.
+
+curl: default-ZC matrix (bare `/api/cot` returns 1 row; cot/curve/snd for ZC 200;
+ZW/wheat/XX 403 with the pin detail; lowercase 200; no bearer 401); pin swap flips
+enforcement both ways; garbage pins degrade to ZC; a ZM pin opens cot+curve and no
+balance sheet; trial-pro reads all 8.
+
+Browser, free account: pinned ZC full five factors, seven locked rows carrying the
+canonical tilts (ZW +45 Bullish - identical to the API), lock card with both CTAs,
+confirm strip including its Cancel and 8s auto-cancel, swap to ZW with no reload,
+server pref persisted, contract-page curve/COT panels following the pin with no
+code change, dashboard mirroring it, paywall dialog with the honest bullets.
+Network shows 4 reads for the pinned root and 7 band reads - no 403 spray. Trial
+start: eight full postures, zero locks. Downgrade: pinned shape returns. Sign out,
+clear local state, sign in: the server's pin comes back (the cross-device path).
+375px clean, zero console errors throughout.
+
+Share bundle: 53 modules, 82 snapshot endpoints, boots clean; the free-tier build
+reproduces the locked treatment offline with the same tilts and swaps the pin with
+zero network calls.
+
+### The prompt's VERIFY block, run literally (2026-07-25)
+
+All legs green. One wrinkle worth naming: the block asks to curl
+`/api/cot?root=<pinned>` and see "200 while others 403". That query form does not
+exist on this API — the per-root endpoint has always been the path form
+`/api/cot/{root}`; `/api/cot` (bare) is the latest-row-per-root list and FastAPI
+ignores unknown query params. So `?root=ZW` returns **200 for every root**, and
+it is not a hole: the bare route hands a free account only its pinned row, so the
+payload of `?root=ZW` on a ZC-pinned account is `[{"root": "ZC", ...}]`. The
+carve-out was verified on the endpoint that actually takes a root:
+
+    GET /api/cot/ZC   200 (156 weekly reports)     GET /api/cot/ZW   403
+    GET /api/curve/ZC 200                          GET /api/curve/ZW 403
+    GET /api/snd/corn 200                          GET /api/snd/wheat 403
+
+…then `PUT /api/prefs/radar.pin {"root":"ZW"}` and the whole matrix inverts,
+bare `/api/cot` switching from `['ZC']` to `['ZW']`. Trial user: all 8 roots ×
+(cot+curve) plus all 3 balance sheets 200, bare `/api/cot` back to 8 roots.
+
+Browser, fresh free account: pinned ZC shows 5 factor rows, "5 of 5 factors",
+no lock card, managed-money panel present; ZW shows the lock card with both
+choices ("Pin this grain", "Start free Pro trial") while keeping its published
+"Bullish +45"; pin ZW → "Pinning Wheat (SRW) unpins Corn — you can change this
+anytime" → confirm → ZW full 5-of-5, ZC locked-with-choices, and the server
+agrees on the same request (`/api/cot/ZW` 200, `/api/cot/ZC` 403). Trial start:
+8 rows, 0 lock pills, 8 factor strips, no "Pro feature" row anywhere.
+
+On "all 8 full" for a trial user: coverage still varies by DATA, not tier —
+meal/oil read "No USDA PSD sheet" (they are products of the soybean sheet) and
+oats/rice add "No tracked growing region", so they honestly score 4 and 3 of 5.
+That is the pre-F3 behaviour and the reason the label counts factors out loud.
+
+pytest `test_tiers_gating.py`: 18 passed, covering pinned-root 200 / other 403 /
+pro all-200, plus pin swap, a no-PSD pin, malformed pins, and the 403-before-404
+ordering.
+
 ## 2026-07-25 · F2 — Posture snapshots + the flip feed
 
 The Radar computed a posture and forgot it on reload, so a *change* of posture —

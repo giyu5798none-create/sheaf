@@ -327,14 +327,32 @@ def purge_expired_sessions():
         return cur.rowcount
 
 
+def require_account(authorization: str = Header(default=None)):
+    """FastAPI dependency that only AUTHENTICATES: same 401 shapes as
+    require_pro (_bearer / _user_for_token), no tier check, returns the row.
+
+    For routes whose authorization answer depends on a path param and so cannot
+    be decided by a dependency — the COT / S&D / curve routes, where a free
+    account may read its ONE pinned grain (F3). They resolve the effective tier
+    and the pin inside the handler; everything with a tier-only answer keeps
+    using require_pro."""
+    token = _bearer(authorization)
+    with db.connect() as conn:
+        return _user_for_token(conn, token)
+
+
 def require_pro(authorization: str = Header(default=None)):
-    """FastAPI dependency gating the Pro data routes (COT / S&D / curve) —
-    the server-side counterpart of the frontend's proGate, because a client-only
-    paywall is just a suggestion. Resolves the session exactly like the account
-    endpoints (same 401 shapes from _bearer/_user_for_token), then checks the
-    EFFECTIVE tier so desk/enterprise org members qualify. Returns the user row
-    for handlers that want it. Alerts keep their own composition of the same
-    parts (feature-specific 403 copy)."""
+    """FastAPI dependency for routes gated on tier ALONE — the server-side
+    counterpart of the frontend's proGate, because a client-only paywall is just
+    a suggestion. Resolves the session exactly like the account endpoints (same
+    401 shapes from _bearer/_user_for_token), then checks the EFFECTIVE tier so
+    desk/enterprise org members qualify. Returns the user row for handlers that
+    want it. Alerts keep their own composition of the same parts
+    (feature-specific 403 copy).
+
+    The COT / S&D / curve routes moved to require_account + an in-handler check
+    when the pinned-grain carve-out landed (F3) — their answer depends on WHICH
+    root is asked for, which a dependency cannot see."""
     token = _bearer(authorization)
     with db.connect() as conn:
         row = _user_for_token(conn, token)
@@ -351,7 +369,12 @@ def optional_pro(authorization: str = Header(default=None)):
     Swallowing the 401s is the point: the frontend attaches its session bearer
     to every request, so a stale or expired token must not turn a free endpoint
     into an error page. Anything that isn't a valid pro session simply gets the
-    free shape. Endpoints that GATE access still use require_pro."""
+    free shape. Endpoints that GATE access still use require_pro.
+
+    Deliberately NOT pin-aware: the pinned-grain carve-out (F3) opens today's
+    factor detail for one root, computed client-side from the live sources.
+    Factor HISTORY stays Pro for every root — it is a distinct thing to sell,
+    and the free band/score history is already the shareable hook."""
     if not authorization:
         return None
     try:

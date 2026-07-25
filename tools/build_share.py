@@ -57,6 +57,9 @@ def fetch_snapshot(api="http://127.0.0.1:8000", token=None):
     for root in roots:
         add(f"/api/cot/{root}")
         add(f"/api/curve/{root}")
+        # Locked-root band read (F3) — "days=14" must stay in step with
+        # BAND_DAYS in frontend/src/radar.js, same exact-literal rule as flips.
+        add(f"/api/radar/history?root={root}&days=14")
     for c in commodities:
         add(f"/api/snd/{c}")
     # Daily bars for every live (real, delayed) symbol → real charts everywhere.

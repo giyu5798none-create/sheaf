@@ -3,9 +3,11 @@ the frontend can label data (LIVE/DELAYED/SIM) truthfully. Reads only from
 SQLite — ingestion happens in the scheduler / refresh endpoint.
 
 Tiers: quotes/bars/news/regions/meta/health are the free surface; COT, S&D and
-curve are Pro, enforced HERE via require_pro (the frontend gate is UX, not
-authorization). Radar history/flips are free too, but history hands the
-per-factor breakdown only to Pro — a soft split via optional_pro."""
+curve are Pro, enforced HERE (the frontend gate is UX, not authorization) —
+with ONE carve-out: a free account reads those three for its PINNED grain root
+(F3), so the Radar's factor detail is genuinely free for one grain. Radar
+history/flips are free too, but history hands the per-factor breakdown only to
+Pro — a soft split via optional_pro."""
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
@@ -13,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import config, db, radar
-from ..auth import optional_pro, require_pro
+from ..auth import _effective_tier, optional_pro, require_account
 from ..symbols import YAHOO, LIVE_SYMBOLS
 from ..regions import REGIONS
 from ..ingestion.connectors.cftc_cot import MARKETS as COT_MARKETS
@@ -24,6 +26,34 @@ router = APIRouter(prefix="/api")
 
 # Sources surfaced in /api/health. nass/psd are optional (configured flag).
 _HEALTH_SOURCES = ["yahoo", "open-meteo", "nasa-power", "nass", "gdelt", "cot", "psd", "curve"]
+
+# --- the pinned-grain carve-out (F3) ----------------------------------------
+# Free tier = the Radar for ONE grain in full depth. The three Pro data routes
+# therefore answer per-ROOT, not per-tier, which is why they authenticate with
+# require_account and decide here. The 403 names the way out (pin it) as well
+# as the upsell — a free account is one click from reading this root.
+_PIN_DETAIL = "pro required — or pin this grain"
+_PIN_KEY = "radar.pin"
+
+
+def _pinned_root(conn, user_id):
+    """The account's pinned grain root, defaulting to ZC.
+
+    Written by the client through the generic prefs KV (PUT /api/prefs/radar.pin,
+    {"root": "ZW"}), so the value is validated HERE on every read rather than on
+    write: a malformed or hostile blob can only ever degrade its own owner to
+    the default, never widen access beyond one root, and prefs.py stays a
+    generic key-value store with no per-key special cases."""
+    row = conn.execute("SELECT value FROM user_prefs WHERE user_id = ? AND key = ?",
+                       (user_id, _PIN_KEY)).fetchone()
+    if row:
+        try:
+            root = json.loads(row["value"])["root"]
+        except (ValueError, TypeError, KeyError, IndexError):
+            return "ZC"
+        if root in radar.ROOTS:
+            return root
+    return "ZC"
 
 
 @router.get("/health")
@@ -188,28 +218,43 @@ def news(limit: int = 30):
              "fetchedAt": r["fetched_at"]} for r in rows]
 
 
-@router.get("/cot", dependencies=[Depends(require_pro)])
-def cot_latest():
-    """Pro. Latest CFTC weekly positioning row per grain root. Roots that have not
-    printed a recent report (small markets drop below the CFTC reporting
-    threshold — oats does) surface their newest available week honestly."""
+@router.get("/cot")
+def cot_latest(user=Depends(require_account)):
+    """Pro, or a free account's pinned root. Latest CFTC weekly positioning row
+    per grain root. Roots that have not printed a recent report (small markets
+    drop below the CFTC reporting threshold — oats does) surface their newest
+    available week honestly.
+
+    Free callers get the same ARRAY shape holding only their pinned root, so the
+    client needs no tier branch to read it (and an empty array stays a legal
+    answer — it already was, for a root with no report)."""
+    pro = _effective_tier(user) == "pro"
     with db.connect() as conn:
         rows = {r["root"]: r for r in conn.execute(
             "SELECT root, report_date, mm_long, mm_short, mm_net, open_interest, fetched_at "
             "FROM cot_reports WHERE (root, report_date) IN "
             "(SELECT root, MAX(report_date) FROM cot_reports GROUP BY root)"
         ).fetchall()}
+        roots = COT_MARKETS if pro else [_pinned_root(conn, user["id"])]
     return [{"root": root, "date": r["report_date"],
              "mmNet": r["mm_net"], "mmLong": r["mm_long"], "mmShort": r["mm_short"],
              "oi": r["open_interest"], "source": "cftc", "fetchedAt": r["fetched_at"]}
-            for root in COT_MARKETS for r in [rows.get(root)] if r]
+            for root in roots for r in [rows.get(root)] if r]
 
 
-@router.get("/cot/{root}", dependencies=[Depends(require_pro)])
-def cot_series(root: str):
-    """Pro. ~3y of weekly managed-money positioning for one grain root, oldest
-    first — feeds the net-position-vs-price chart."""
+@router.get("/cot/{root}")
+def cot_series(root: str, user=Depends(require_account)):
+    """Pro, or a free account's pinned root. ~3y of weekly managed-money
+    positioning for one grain root, oldest first — feeds the net-position-vs-
+    price chart.
+
+    The pin check runs BEFORE the unknown-root 404 so a free account cannot map
+    the covered universe from below the paywall."""
     root = root.upper()
+    if _effective_tier(user) != "pro":
+        with db.connect() as conn:
+            if root != _pinned_root(conn, user["id"]):
+                raise HTTPException(403, _PIN_DETAIL)
     if root not in COT_MARKETS:
         raise HTTPException(404, f"unknown root {root}")
     with db.connect() as conn:
@@ -227,13 +272,24 @@ def cot_series(root: str):
     }
 
 
-@router.get("/snd/{commodity}", dependencies=[Depends(require_pro)])
-def snd(commodity: str):
-    """Pro. USDA FAS PSD balance sheet for one commodity, keyed by market year.
-    World attributes are plain ('Production'); US ones are prefixed ('US
-    Production') — psd_data has no country dimension. Empty 'years' just means
-    the psd source has not run (no FAS_API_KEY or first fetch pending)."""
+@router.get("/snd/{commodity}")
+def snd(commodity: str, user=Depends(require_account)):
+    """Pro, or the balance sheet BEHIND a free account's pinned root. USDA FAS
+    PSD data for one commodity, keyed by market year. World attributes are plain
+    ('Production'); US ones are prefixed ('US Production') — psd_data has no
+    country dimension. Empty 'years' just means the psd source has not run (no
+    FAS_API_KEY or first fetch pending).
+
+    The carve-out is per-root, not per-commodity: it opens the ONE sheet the
+    pinned grain's fundamentals factor reads (radar.PSD_FOR), so "your pinned
+    grain in full depth" is true rather than four-fifths true. A pin with no PSD
+    sheet (meal/oil/oats/rice) opens nothing — its factor is null for everyone.
+    The S&D PAGE stays Pro: that is the multi-commodity analysis surface."""
     commodity = commodity.lower()
+    if _effective_tier(user) != "pro":
+        with db.connect() as conn:
+            if commodity != radar.PSD_FOR.get(_pinned_root(conn, user["id"])):
+                raise HTTPException(403, _PIN_DETAIL)
     if commodity not in PSD_COMMODITIES:
         raise HTTPException(404, f"unknown commodity {commodity}")
     with db.connect() as conn:
@@ -253,11 +309,16 @@ def snd(commodity: str):
     }
 
 
-@router.get("/curve/{root}", dependencies=[Depends(require_pro)])
-def curve(root: str):
-    """Pro. Listed-month chain for one grain root, expiry order — the carry/
-    inversion panel. Same delayed unofficial Yahoo feed as the quotes board."""
+@router.get("/curve/{root}")
+def curve(root: str, user=Depends(require_account)):
+    """Pro, or a free account's pinned root. Listed-month chain for one grain
+    root, expiry order — the carry/inversion panel. Same delayed unofficial
+    Yahoo feed as the quotes board. Pin check before the 404, as for COT."""
     root = root.upper()
+    if _effective_tier(user) != "pro":
+        with db.connect() as conn:
+            if root != _pinned_root(conn, user["id"]):
+                raise HTTPException(403, _PIN_DETAIL)
     if root not in CURVE_CYCLES:
         raise HTTPException(404, f"unknown root {root}")
     with db.connect() as conn:

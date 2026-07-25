@@ -18,24 +18,24 @@ const CROSS = `<span class="pb-ico pb-no" aria-hidden="true"><svg viewBox="0 0 2
 // says so). Ported from the "dark-gradient-pricing" shadcn component.
 const TIERS = [
   {
-    tier: "Free", price: "$0/mo", bestFor: "Every desk, on delayed data.", cta: "Get started free", join: true,
+    tier: "Free", price: "$0/mo", bestFor: "One grain, in full depth, forever.", cta: "Get started free", join: true,
     benefits: [
-      [true, "Every data desk — markets, screener, positioning & S&D"],
+      [true, "Grain Radar — your pinned grain's five factors, free forever"],
+      [true, "Every grain's posture, band & flips"],
+      [true, "Delayed board & basic charts on 50+ instruments"],
       [true, "News & calendar, weather & crop condition"],
-      [true, "Delayed board & basic charts on 40+ instruments"],
-      [false, "Advanced, analyzable charts & price alerts"],
-      [false, "My Space desk & split-second tape"],
-      [false, "Real-time exchange data"],
+      [false, "All 8 grains in full factor depth"],
+      [false, "Positioning, S&D, screener & hedging desks"],
     ],
   },
   {
     tier: "Pro", price: "$29/mo", bestFor: "For the working trader.", cta: "Start free trial", featured: true,
     benefits: [
       [true, "Everything in Free"],
-      [true, "Advanced, analyzable charts"],
-      [true, "Price alerts on every instrument"],
+      [true, "All 8 grains — full factors & posture history"],
+      [true, "Positioning, S&D, screener & hedging desks"],
+      [true, "Advanced charts & price alerts"],
       [true, "My Space — your draggable pro desk"],
-      [true, "Split-second tape (PRO preview)"],
       [false, "Licensed real-time exchange data (soon)"],
     ],
   },

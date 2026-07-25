@@ -3851,3 +3851,32 @@ table.tf-basis { width: 100%; border-collapse: collapse; font-size: 12.5px; min-
 .dash-flip-quiet { display: flex; flex-direction: column; gap: 4px; padding: var(--sp-4); }
 .dash-flip-quiet b { font: 600 12.5px var(--font-ui); color: var(--text-primary); }
 .dash-flip-quiet span { font: 400 11.5px var(--font-ui); color: var(--text-muted); }
+
+/* ══════════ Pinned grain — the free-tier lock (F3) ══════════
+   A locked root keeps its published tilt, band and flip; only the FACTORS are
+   withheld, so these styles are quiet by design — a state, not a wall. Tokens
+   only, no new motion (the reduced-motion contract holds by construction). */
+.rad-rowlock { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text-muted); font: 500 10.5px var(--font-ui); }
+.rad-rowlock svg { flex: 0 0 auto; }
+.rad-rowlock-t { letter-spacing: .04em; }
+.rad-snapshot-note { margin: -2px 0 var(--sp-2); font: 500 10.5px var(--font-ui); text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); }
+
+.rad-lock { background: var(--surface-2); border: 1px solid var(--border-faint); border-radius: var(--radius-sm); padding: var(--sp-4); margin: 0 0 var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
+.rad-lock-title { display: flex; align-items: center; gap: 8px; font: 600 13px var(--font-ui); color: var(--text-primary); }
+.rad-lock-title svg { color: var(--text-muted); }
+.rad-lock-blurb { margin: 6px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.rad-lock-blurb b { color: var(--text-primary); font-weight: 600; }
+.rad-lock-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.rad-lock-fine { margin: 0; font: 400 11.5px var(--font-ui); color: var(--text-muted); }
+
+.rad-pin-confirm { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); background: var(--surface-3); border-radius: var(--radius-sm); }
+.rad-pin-msg { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.rad-pin-msg b { color: var(--text-primary); font-weight: 600; }
+.rad-pin-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.rad-pin-err { margin: 0; font-size: 12px; color: var(--down); }
+
+/* Locked focus drops the managed-money panel into the lock card above, so the
+   price chart takes the full width instead of sitting beside a hole. */
+.rad-detail-grid-lock { grid-template-columns: 1fr; }
+
+.dash-rrow-lock { display: inline-flex; align-items: center; color: var(--text-muted); }

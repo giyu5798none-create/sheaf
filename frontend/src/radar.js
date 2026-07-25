@@ -57,6 +57,13 @@ const inflight = new Map();
 // refetches with the new session.
 window.addEventListener("gf:auth", () => cache.clear());
 
+// The pinned grain moved (F3), which is an entitlement change too: the old
+// root's cached 200s will 403 from now on, and the new root's cached GATED
+// sentinels are exactly the reads that now succeed. Same cure. Listening on
+// window rather than importing pin.js keeps the dependency one-way — see the
+// note at the top of pin.js.
+window.addEventListener("gf:pin", () => cache.clear());
+
 function cachedGet(key, path) {
   if (location.protocol === "file:" && !window.__SHEAF_SNAPSHOT) return Promise.resolve(null); // offline bundle (real-data snapshot bypasses this)
   if (cache.has(key)) return Promise.resolve(cache.get(key));
@@ -310,6 +317,43 @@ export async function computeRadar(root) {
     curveDim(root, curveData === GATED ? null : curveData, curveData === GATED),
   ];
   return { root, name: c.name, contract: c, dims, composite: composite(dims), pending: false, offline: location.protocol === "file:" && !window.__SHEAF_SNAPSHOT, series, seriesGated: cotGated };
+}
+
+// Days of posture history to ask for when reading a LOCKED root's band. Wide
+// enough to survive a holiday weekend: snapshots are stamped with the latest
+// BAR date, which can trail today by three or four calendar days, and a window
+// that misses it would silently downgrade the row to the local fallback.
+// build_share.py bakes this exact query string — change both together.
+const BAND_DAYS = 14;
+
+// Band-only read for a root this account cannot see the factors of.
+//
+// The numbers come from the server's own daily snapshot (F2), so a locked row
+// shows the SAME tilt and band the product publishes everywhere else — its
+// flips feed, its dashboard, a colleague's Pro screen. Computing a client-side
+// mean over the two ungated factors would have been easier and would have put a
+// different number on the screen than the flip chip beside it.
+//
+// Fetches nothing else: no COT, no PSD, no curve. Those would 403 by design,
+// and spraying the console with them is how a paywall starts looking broken.
+export async function radarBandRead(root) {
+  const c = bySymbol(root);
+  const data = await cachedGet(`hist:${root}`, `/api/radar/history?root=${root}&days=${BAND_DAYS}`);
+  const series = data && data !== GATED && Array.isArray(data.series) ? data.series : null;
+  const latest = series && series.length ? series[series.length - 1] : null;
+  if (latest) {
+    return {
+      root, name: c.name, contract: c, dims: [], locked: true, snapshot: true, pending: false,
+      composite: { tilt: latest.score, band: latest.band, coverage: latest.coverage, of: data.of },
+    };
+  }
+  // No snapshot to show (fresh install, backend down, offline bundle). Fall back
+  // to what this device can score for itself — momentum and weather, honestly
+  // labelled "2 of 5". NOT computeRadar: that is the fetch storm this path
+  // exists to avoid.
+  const local = radarSync(root);
+  const dims = local.dims.filter((d) => !d.loading);
+  return { ...local, dims: [], locked: true, snapshot: false, pending: false, composite: composite(dims) };
 }
 
 /* ---------- shared render helpers (page + widget speak one language) ---------- */

@@ -7,10 +7,11 @@
 // Named single-line imports/exports — the share bundler requires it.
 
 import { contracts, bySymbol, reportCalendar, news } from "../data.js";
-import { RADAR_ROOTS, radarSync, computeRadar, tiltMeter, leanStrip, radarFlips } from "../radar.js";
+import { RADAR_ROOTS, radarSync, computeRadar, radarBandRead, tiltMeter, leanStrip, radarFlips } from "../radar.js";
 import { renderTopMovers, renderHeatmap, sessionInfo, tpanelHead, asOfLine } from "../components.js";
 import { formatPrice, formatPct, direction, monthTag, esc, newsAgo } from "../format.js";
-import { currentUser } from "../auth.js";
+import { currentUser, tier } from "../auth.js";
+import { pinnedRoot } from "../pin.js";
 import { starredSymbols } from "../watchlist.js";
 import { mountOnboarding } from "../onboarding.js";
 import { pageSignal } from "../router.js";
@@ -30,19 +31,34 @@ function untilLabel(when, now = new Date()) {
 
 /* ---------- panels (all reuse shared markup/renderers) ---------- */
 
+// Which grains this account sees the factors of (F3) — the Radar page owns the
+// pin UI; here the lock is just a quieter row.
+const locked = (root) => tier() !== "pro" && root !== pinnedRoot();
+
+// Inert (no interpolation).
+const LOCK_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>`;
+
 // A Grain Radar posture row → click opens #/radar. Two lines so it never
-// overflows: id + price on top, tilt meter + factor lean-strip below.
+// overflows: id + price on top, tilt meter + factor lean-strip below. A locked
+// root keeps its published tilt and band — only the factor strip goes.
 function radarRow(read) {
   const c = read.contract;
+  const lean = read.locked
+    ? `<span class="dash-rrow-lock" title="Factor detail is Pro — or make ${esc(read.name)} your pinned grain">${LOCK_SVG}</span>`
+    : leanStrip(read);
   return `
     <a class="dash-rrow" href="#/radar" data-root="${esc(read.root)}" title="Open ${esc(read.name)} in Grain Radar">
       <span class="dash-rrow-top">
         <span class="dash-rrow-id"><b>${esc(read.root)}</b><span class="dash-rrow-name">${esc(read.name)}${monthTag(c)}</span></span>
         <span class="dash-rrow-px"><span class="dash-rrow-last" data-f="last">${formatPrice(c, c.last)}</span><span class="pct ${direction(c.chg)}" data-f="pct">${formatPct(c.pct)}</span></span>
       </span>
-      <span class="dash-rrow-bot">${tiltMeter(read.composite, { compact: true })}${leanStrip(read)}</span>
+      <span class="dash-rrow-bot">${tiltMeter(read.composite, { compact: true })}${lean}</span>
     </a>`;
 }
+
+// Instant placeholder, already wearing its lock state so the enrich never has to
+// take a factor strip back off the screen.
+const baseRead = (root) => (locked(root) ? { ...radarSync(root), locked: true, snapshot: false } : radarSync(root));
 
 // Recent posture changes across the complex (server snapshots — F2). THREE
 // distinct states, deliberately: rows, an honest "nothing changed" (which is
@@ -119,7 +135,7 @@ export function render(el) {
     <div class="dash-grid">
       <section class="tpanel dash-wide" aria-label="Grain Radar snapshot">
         ${tpanelHead("Grain Radar", "posture across the grain complex", `<a class="tp-link" href="#/radar">open ↗</a>`)}
-        <div class="dash-radar" id="dash-radar">${RADAR_ROOTS.map((r) => radarRow(radarSync(r))).join("")}</div>
+        <div class="dash-radar" id="dash-radar">${RADAR_ROOTS.map((r) => radarRow(baseRead(r))).join("")}</div>
       </section>
 
       <section class="tpanel" aria-label="Recent posture flips">
@@ -161,12 +177,25 @@ export function render(el) {
   mountOnboarding(el.querySelector("#dash-onboard"), sig);
 
   // Radar enrich (cached backend calls in radar.js) → swap each row in place.
-  const enrichRadar = (root) => computeRadar(root).then((read) => {
+  // Locked roots take the band-read path — the published snapshot, no gated
+  // fetches (see the Radar page for the same split).
+  const enrichRadar = (root) => (locked(root) ? radarBandRead(root) : computeRadar(root)).then((read) => {
     if (sig?.aborted) return;
     const row = radarWrap.querySelector(`.dash-rrow[data-root="${root}"]`);
     if (row) row.outerHTML = radarRow(read);
   }).catch(() => { /* sync row stands */ });
   RADAR_ROOTS.forEach(enrichRadar);
+
+  // The pin moved (another tab, or the server's pin arriving after this page
+  // painted — this is the post-login landing, so that race lands here first).
+  window.addEventListener("gf:pin", () => {
+    if (sig?.aborted) return;
+    RADAR_ROOTS.forEach((root) => {
+      const row = radarWrap.querySelector(`.dash-rrow[data-root="${root}"]`);
+      if (row) row.outerHTML = radarRow(baseRead(root));
+    });
+    RADAR_ROOTS.forEach(enrichRadar);
+  }, { signal: sig });
 
   const paintFlips = () => radarFlips(FLIP_DAYS).then((list) => {
     if (sig?.aborted) return;

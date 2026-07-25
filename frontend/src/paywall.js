@@ -26,6 +26,15 @@ import { esc } from "./format.js";
 // The three actually-gated features, described once. blurb = one honest line;
 // benefits = 3 short, true strings (no fabricated realtime / payment claims).
 export const PRO_FEATURES = {
+  radar: {
+    title: "The whole Grain Radar",
+    blurb: "Every grain's five factors, not just your pinned one — momentum, fund positioning, the balance sheet, weather and the curve, on all eight roots.",
+    benefits: [
+      "All 8 grain roots in full five-factor depth",
+      "The factor history behind every published posture",
+      "The positioning, S&D and curve desks the factors are read from",
+    ],
+  },
   charts: {
     title: "Advanced charting",
     blurb: "RSI, MACD, Bollinger Bands, drawing tools and saved views on every contract.",
@@ -107,6 +116,7 @@ const CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 
 // One small mark per feature (plus a padlock fallback) for the lock card + dialog.
 const FEATURE_ICON = {
+  radar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>`,
   charts: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l3-3 3 2 4-5"/></svg>`,
   alerts: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,
   myspace: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`,
