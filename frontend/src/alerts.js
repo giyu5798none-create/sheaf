@@ -24,6 +24,7 @@ const TOAST_MAX = 4;
 let alerts = [];                 // [{id, symbol, op, threshold, active, createdAt, triggeredAt}]
 const armed = new Map();         // symbol -> alert[] (active only) — rebuilt by reindex()
 let loadedKey = null;            // `${mode}:${tier}:${email}` — dedupes double loads (init + gf:auth)
+let ready = false;               // has `alerts` loaded for the CURRENT account? (see alertsReady)
 let popPaint = null;             // repaints the dropdown body if it is open
 
 let bellHost = null;
@@ -37,6 +38,10 @@ let formSymbol = null;
 let formOp = "above";
 
 function mode() { return !isLoggedIn() ? "none" : authMode() === "live" ? "live" : "local"; }
+
+// Identity the loaded list belongs to. Tier is part of it so an in-session
+// upgrade (free → pro) loads alerts; compared against loadedKey by alertsReady().
+function authKey() { return `${mode()}:${tier()}:${currentUser()?.email || ""}`; }
 
 // Honesty tag: instruments the live pipeline is not driving are simulated.
 function simTag(sym) { return liveSymbols.has(sym) ? "" : " · SIM"; }
@@ -70,17 +75,19 @@ function saveLocal() {
 
 function loadAlerts() {
   const m = mode();
-  if (m === "none" || tier() !== "pro") { alerts = []; sync(); return; }
+  ready = false;
+  if (m === "none" || tier() !== "pro") { alerts = []; ready = true; sync(); return; }
   if (m === "local") {
     try { alerts = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { alerts = []; }
     if (!Array.isArray(alerts)) alerts = [];
+    ready = true;
     sync();
     return;
   }
   authedCall("/api/alerts")
     .then((data) => { alerts = data.alerts || []; })
     .catch(() => { alerts = []; })
-    .then(sync);
+    .then(() => { ready = true; sync(); }); // settles even on a failed fetch
 }
 
 /* ---------- crossing engine (module scope — registered exactly ONCE) ---------- */
@@ -142,6 +149,17 @@ function toast(a, c) {
 export function alertsFor(symbol) { return alerts.filter((a) => a.symbol === symbol); }
 
 export function triggeredCount() { return alerts.reduce((n, a) => n + (a.active ? 0 : 1), 0); }
+
+// Alerts on file, armed AND already triggered — the onboarding checklist's
+// step-3 signal (a fired alert still means the user has set one). Free tier
+// always reads 0: loadAlerts() keeps the list empty below Pro.
+export function alertCount() { return alerts.length; }
+
+// Does alertCount() describe the CURRENT account? False in the window between an
+// auth change and this module's reload — main.js re-renders the page on gf:auth
+// before initAlerts' handler runs, so the list still holds the previous user's
+// rows. Anything that PERSISTS a decision from the count must check this.
+export function alertsReady() { return ready && loadedKey === authKey(); }
 
 export async function createAlert({ symbol, op, threshold }) {
   if (tier() !== "pro") throw new Error("Price alerts are a Pro feature.");
@@ -226,8 +244,7 @@ export function initAlerts() {
 function syncAuth() {
   if (!bellHost) return;
   bellHost.hidden = mode() === "none";
-  // Tier is part of the key so an in-session upgrade (free → pro) loads alerts.
-  const key = `${mode()}:${tier()}:${currentUser()?.email || ""}`;
+  const key = authKey();
   if (key !== loadedKey) {
     loadedKey = key;
     loadAlerts();

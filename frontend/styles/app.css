@@ -3775,3 +3775,46 @@ table.tf-basis { width: 100%; border-collapse: collapse; font-size: 12.5px; min-
 @media (prefers-reduced-motion: reduce) {
   .gf-sidebar, .gf-sb-label { transition: none; }
 }
+
+/* ══════════ F1: first-run onboarding checklist (zone) ══════════ */
+/* "Set up your desk" — mounts inside the dashboard's Watchlist panel, above
+   #dash-watch. Tokens only, no new colors; motion is one 320ms entrance that
+   the global reduced-motion switch (top of this file) already neutralizes. */
+/* While the card is up it IS the panel's guidance — drop the watchlist's own
+   empty-state line so the two don't say the same thing twice. */
+#dash-onboard:not(:empty) ~ #dash-watch .dash-empty { display: none; }
+
+.onb-card { margin: var(--sp-3) var(--sp-3) var(--sp-2); border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; }
+.onb-head { display: flex; align-items: center; gap: var(--sp-2); padding: 9px var(--sp-3); border-bottom: 1px solid var(--gridline); }
+.onb-title { font: 600 11.5px var(--font-num); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-primary); }
+.onb-count { margin-left: auto; font: 400 11px var(--font-num); color: var(--text-muted); }
+.onb-x { display: flex; padding: 2px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); cursor: pointer; }
+.onb-x svg { width: 13px; height: 13px; }
+.onb-x:hover { color: var(--text-primary); background: var(--surface-3); }
+
+.onb-steps { list-style: none; margin: 0; padding: 0; }
+.onb-steps li + li .onb-step { border-top: 1px solid var(--gridline); }
+.onb-step { display: flex; align-items: center; gap: var(--sp-3); width: 100%; padding: 10px var(--sp-3); border: 0; background: none; font: inherit; text-align: left; text-decoration: none; color: inherit; cursor: pointer; }
+.onb-step:hover { background: var(--surface-3); }
+.onb-step:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+.onb-check { display: flex; align-items: center; justify-content: center; flex: none; width: 17px; height: 17px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: transparent; }
+.onb-check svg { width: 10px; height: 10px; }
+.onb-step.done .onb-check { border-color: transparent; background: var(--tag-bull-bg); color: var(--up); }
+
+.onb-label { font: 500 12.5px var(--font-ui); color: var(--text-primary); }
+.onb-step.done .onb-label { color: var(--text-secondary); }
+.onb-sub { display: block; font: 400 10.5px var(--font-num); color: var(--text-muted); letter-spacing: 0.02em; }
+.onb-label .pro-chip { margin-left: 4px; vertical-align: 1px; }
+.onb-go { margin-left: auto; font: 500 11px var(--font-ui); color: var(--accent); white-space: nowrap; }
+
+/* Completion: one calm beat, then the card retires itself (JS timer). */
+.onb-done { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-3) var(--sp-3) var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.onb-done-mark { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border-radius: var(--radius-pill); background: var(--tag-bull-bg); color: var(--up); }
+.onb-done-mark svg { width: 15px; height: 15px; }
+.onb-done-title { display: block; font: 600 12.5px var(--font-ui); color: var(--text-primary); }
+.onb-done-sub { display: block; font: 400 11px var(--font-num); color: var(--text-secondary); }
+
+@keyframes onb-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.onb-pop { animation: onb-pop 320ms var(--ease-out) both; }
+@media (prefers-reduced-motion: reduce) { .onb-pop { animation: none; } }

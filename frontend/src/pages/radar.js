@@ -14,6 +14,7 @@ import { bySymbol, dailyBars, reportCalendar, news, liveSymbols } from "../data.
 import { esc, formatPrice, formatPct, direction, monthTag, arrowSvg, newsAgo } from "../format.js";
 import { asOfLine } from "../components.js";
 import { renderCandles } from "../candles.js";
+import { markRadarVisited } from "../onboarding.js";
 import { pageSignal } from "../router.js";
 
 // Selected root survives contract-page detours (the screener/positioning idiom).
@@ -120,6 +121,7 @@ function focusHtml(read) {
 /* ---------- render ---------- */
 
 export function render(el, params = {}) {
+  markRadarVisited(); // onboarding step 2 — a no-op unless a checklist is live
   // Full-bleed terminal — break out of the centered 1240px column (My Space's
   // mechanism); restore it when leaving so other pages stay centered.
   el.classList.add("view-wide");

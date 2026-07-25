@@ -3,6 +3,112 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · F1 — First-run activation checklist ("Set up your desk")
+
+A new account used to land on a dashboard with an empty watchlist panel and no
+guidance. There is now a dismissible three-step card in that panel — star a
+contract, open the Grain Radar, set a price alert — whose checkmarks are read
+from real state rather than from clicks, and whose third step is the alerts
+paywall for free users (a conversion prompt at the moment of peak motivation).
+
+### Where the prompt was stale
+
+`pages/home.js` does **not** render the logged-in dashboard — `main.js:44` routes
+logged-in `#/home` to `pages/dashboard.js`, and home.js is the logged-out landing.
+There is also no "watchlist column": `.dash-grid` is a flat auto-fill grid, so the
+card mounts *inside* the Watchlist panel, above `#dash-watch`. `alerts.js` had no
+total-count export (only `alertsFor(sym)` and `triggeredCount()`), and the prefs
+plumbing the prompt says to "reuse" is inline in `pages/myspace.js`, not a module —
+so the pattern was mirrored, not imported.
+
+The prompt also contradicts itself: the card renders "ONLY when the user has 0
+starred symbols", but step 1 completes *by starring*. Zero-stars is therefore the
+**first-run test**, not a render condition — once the card is up (`active: true`
+stored) it stays up, which is what the prompt's own VERIFY expects when it asks to
+watch step 1 tick live.
+
+### Shape
+
+New `frontend/src/onboarding.js` owns the card end to end — state machine,
+storage, markup, listeners. The dashboard contributes one empty `<div>` and one
+`mountOnboarding(host, sig)` call; the radar page contributes `markRadarVisited()`.
+Markup lives in the module because `tools/check_frontend.py` can only prove a
+template inert within one file; composing the card in dashboard.js would have cost
+a blanket suppression. Zero new suppressions, zero `SAFE_FORMATTERS` additions.
+
+State is four monotonic booleans — `{active, radarVisited, celebrated, dismissed}` —
+in the existing KV under `onboarding-v1`, plus a localStorage copy so demo /
+snapshot / file:// sessions work with no network at all (the reviewer's offline
+build shows the feature). Step *completion* is never stored: stars and alerts are
+re-read on every paint, so the card cannot disagree with the desk it describes,
+and un-starring honestly un-checks step 1. Because every flag is monotonic, the
+local and server copies are merged by **field-wise OR** rather than server-wins —
+a dismissal made on another device can't be lost, and the union is pushed back,
+which doubles as the retry for a flip that only reached localStorage last session.
+
+"Desk ready" commits `celebrated: true` *before* the first celebratory frame, so
+navigating away mid-dwell can cut the moment short but can never replay it. The
+card retires itself on a timer, never `animationend` (the house reduced-motion
+rule), and the reduced-motion branch renders the static variant.
+
+### Two real races found while verifying — both fixed
+
+The interesting part of this prompt was not the card.
+
+1. **The watchlist "ready" signal was account-blind (observed, would have shipped).**
+   The first-run test asks "does this user have 0 stars?", so it must not run while
+   the list is still loading. But `main.js` registers its `gf:auth → navigate()`
+   handler *before* `initWatchlist`, so on the login transition the dashboard
+   re-renders **before** this module starts reloading — a plain "a load finished"
+   flag still reads true while `starred` holds the previous (or logged-out)
+   contents. A deliberately delayed `/api/watchlist` reproduced it every time: an
+   established account with ZC starred got the newcomer's card *and wrote a pref
+   row*. `watchlistReady()` now returns `ready && loadedKey === authKey()`, so
+   readiness means "loaded **for this account**". (The naive alternative — "wait
+   for the first `gf:watchlist`" — is also unsound: `loadOrgWatchlist()` announces
+   synchronously for org-less users while the personal fetch is still in flight.)
+
+2. **The same window exists in `alerts.js`** — `alertCount()` could describe the
+   previous account. That one is defensive: logout clears the list first, so the
+   stale *positive* isn't reachable through today's UI, but the consequence would
+   have been a falsely-triggered one-time celebration, which is unrecoverable.
+   `alertsReady()` mirrors the watchlist fix, and the celebration branch requires
+   both readiness predicates.
+
+### Verified
+
+Live backend + real frontend, browser-driven, zero console errors throughout
+(instrumented with a `window.onerror` hook — the pane's console reader misses
+exceptions thrown inside listeners). Fresh account: card renders, `.dash-empty`
+suppressed, pref row goes 404 → `active:true`. Star from the board → "1 of 3";
+Radar visit → "2 of 3"; un-star → back to "1 of 3" **with no navigation** (event
+path). Free tier: step 3 opens the "Price alerts" dialog, Esc closes it; after the
+trial flip (via `gf:auth` re-render, no listener needed) it becomes a link to the
+starred contract; arming an alert while sitting on the dashboard ticked step 3 and
+swapped the card for "Desk ready" 35 ms later, which cleared itself 4.8 s later
+with `celebrated:true` persisted and never returned. Established account: no card
+on cold load and none through a forced slow-load login. Dismiss at 0/3: card gone,
+empty-state line returns, focus lands on `#view`, `dismissed:true`, gone after
+reload. Cross-device: a server-side `dismissed:true` merges in and the local copy
+is updated to the union. Demo (`?demo=1`): fully working with **zero** `/api/prefs`
+requests. Reduced motion (via a `matchMedia` stub): `.onb-done` renders without
+`.onb-pop`. 375 px: no overflow. Share bundle rebuilt (52 modules, 0 leaked
+imports) and **executed** offline — card works, badge honestly SIMULATED. Backend
+suite still 84 green; frontend lint clean. QA accounts deleted.
+
+The prompt's VERIFY block was then re-run literally, in order, on fresh accounts:
+card shows at signup (`0 of 3`, empty-state line suppressed); starring ZW from
+`#/markets` checked step 1 with **zero reloads**; visiting `#/radar` checked step
+2; a free user clicking step 3 got the "Price alerts" dialog, and taking the
+trial from that dialog's own CTA turned step 3 into a link to `#/contract/ZW`;
+arming an alert through the contract panel's real form checked step 3 and "Desk
+ready" was on screen when the dashboard came back, clearing itself 4.0 s later;
+after a reload the card never returned; dismissal was exercised at a **middle**
+stage (2 of 3) and stuck across navigation and reload; and with `matchMedia`
+stubbed to `prefers-reduced-motion: reduce` the completion state rendered as
+`.onb-done` alone — `animationName: none`. Zero console errors across all nine
+legs; QA accounts deleted afterwards.
+
 ## 2026-07-25 · E4 — Copy truth pass: provenance words come from one resolver
 
 The densest board in the app said **"simulated"** over 48 rows of delayed-real

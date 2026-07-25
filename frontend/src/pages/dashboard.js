@@ -12,6 +12,7 @@ import { renderTopMovers, renderHeatmap, sessionInfo, tpanelHead, asOfLine } fro
 import { formatPrice, formatPct, direction, monthTag, esc, newsAgo } from "../format.js";
 import { currentUser } from "../auth.js";
 import { starredSymbols } from "../watchlist.js";
+import { mountOnboarding } from "../onboarding.js";
 import { pageSignal } from "../router.js";
 
 const throttled = (fn, ms) => { let t = 0; return (...a) => { const n = Date.now(); if (n - t >= ms) { t = n; fn(...a); } }; };
@@ -93,6 +94,7 @@ export function render(el) {
 
       <section class="tpanel" aria-label="Watchlist">
         ${tpanelHead("Watchlist", "your starred contracts", `<a class="tp-link" href="#/screener">screener ↗</a>`)}
+        <div id="dash-onboard"></div>
         <div id="dash-watch">${watchRows()}</div>
       </section>
 
@@ -115,6 +117,8 @@ export function render(el) {
   const radarWrap = el.querySelector("#dash-radar");
   renderTopMovers(el.querySelector("#dash-movers"), contracts);
   renderHeatmap(el.querySelector("#dash-heat"), contracts);
+  // First-run activation checklist — owns its own markup, storage and listeners.
+  mountOnboarding(el.querySelector("#dash-onboard"), sig);
 
   // Radar enrich (cached backend calls in radar.js) → swap each row in place.
   const enrichRadar = (root) => computeRadar(root).then((read) => {

@@ -34,8 +34,17 @@ const MAX_WATCHLIST = 60;
 let starred = new Set();     // personal symbols, insertion order = star order
 let orgStarred = new Set();  // SEPARATE org desk-list store — never unioned with the personal set
 let loadedKey = null;        // `${mode}:${email}:${orgId}` — dedupes double loads; the org id makes join/leave reload both stores
+// Has the PERSONAL list settled this session? Callers that reason about an empty
+// watchlist (onboarding's first-run test) must not mistake "still loading" for
+// "no stars": the dashboard paints before /api/watchlist resolves, and the first
+// gf:watchlist of a live boot is usually the org store announcing synchronously.
+let ready = false;
 
 function mode() { return !isLoggedIn() ? "none" : authMode() === "live" ? "live" : "local"; }
+
+// Identity the loaded stores belong to. Compared against loadedKey so readiness
+// can't be claimed for an account whose reload hasn't started yet.
+function authKey() { return `${mode()}:${currentUser()?.email || ""}:${org()?.id || ""}`; }
 
 function announce() {
   window.dispatchEvent(new CustomEvent("gf:watchlist"));
@@ -48,18 +57,20 @@ function saveLocal() {
 
 function loadWatchlist() {
   const m = mode();
-  if (m === "none") { starred = new Set(); announce(); return; }
+  ready = false;
+  if (m === "none") { starred = new Set(); ready = true; announce(); return; }
   if (m === "local") {
     let list = [];
     try { list = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { list = []; }
     starred = new Set(Array.isArray(list) ? list.filter((s) => typeof s === "string") : []);
+    ready = true;
     announce();
     return;
   }
   authedCall("/api/watchlist")
     .then((data) => { starred = new Set(Array.isArray(data.symbols) ? data.symbols : []); })
     .catch(() => { starred = new Set(); })
-    .then(announce);
+    .then(() => { ready = true; announce(); }); // settles even on a failed fetch — the announce is the wake-up
 }
 
 // Org shared watchlist ("desk list") — the store PARALLEL to the personal one.
@@ -79,6 +90,14 @@ function loadOrgWatchlist() {
 export function isStarred(sym) { return starred.has(sym); }
 
 export function starredSymbols() { return [...starred]; }
+
+// True once the personal list has loaded (or failed) FOR THE CURRENT ACCOUNT —
+// i.e. once an empty starredSymbols() means "no stars", not "not yet". The key
+// comparison matters on the login transition: main.js's gf:auth handler renders
+// the new page BEFORE this module's handler starts the reload, so a bare "a load
+// finished once" flag would still read true while `starred` holds the last
+// account's (or the logged-out) contents.
+export function watchlistReady() { return ready && loadedKey === authKey(); }
 
 // Optimistic toggle. Resolves to the (intended) new starred state; on live
 // API failure the flip is reverted and the promise resolves to the old state.
@@ -144,7 +163,7 @@ function syncAuth() {
   // The org id is part of the key: creating/joining/leaving an org flips it and
   // reloads BOTH stores (personal is org-independent, but a single load gate is
   // simplest and correct — the org load no-ops when there's no membership).
-  const key = `${mode()}:${currentUser()?.email || ""}:${org()?.id || ""}`;
+  const key = authKey();
   if (key !== loadedKey) {
     loadedKey = key;
     loadWatchlist();
