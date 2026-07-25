@@ -3,6 +3,48 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-25 · The share build states its own sandbox tier (adjacent to E4/F1)
+
+Flagged during E4, decided now. `demoSession()` read
+
+```js
+const demoTier = state.tier || (window.__SHEAF_SNAPSHOT ? "pro" : "free");
+```
+
+and `state` initialises `tier: "free"` — a truthy string — so the right-hand side
+was **unreachable**. Every snapshot review build has been signing its reader in as
+free, which is why the gated pages (S&D, Positioning, Tools, My Space) showed
+paywall teasers in an artifact built specifically for someone to evaluate.
+
+The fix is not to repair the inference. "A snapshot is embedded, therefore Pro" is
+the wrong shape of rule to keep in the auth module of a product that will sell
+tiers — it is the same family as the review's own top finding, that entitlement
+must never be a client-side guess. So the tier a build's sandbox opens at is now
+**stated by the build**: `build_share.py --demo-tier=pro|free` (defaulting to
+`pro` for `--snapshot` review builds and `free` otherwise) bakes
+`window.__SHEAF_DEMO_TIER`, and `demoDefaultTier()` reads exactly that. A demo
+session already in memory still keeps the tier it chose, so the sandbox's own
+upgrade/cancel sticks.
+
+What this grants is bounded by construction, and worth stating plainly: a demo
+session holds the fake `"demo"` token, `authToken()` never sends it, and
+`bootAuth()` drops a stored demo session on a real origin — so the flag only
+changes which pages a self-contained file shows its own reader, over data already
+baked into that same file. It cannot unlock anything server-side. A deployed
+origin has no such global and its `?demo=1` sandbox stays free.
+
+The side benefit is that a *free*-tier snapshot is now a build flag rather than a
+code change — useful the day a public marketing demo should show the paywall
+instead of hiding it.
+
+**Verified** by building and executing both bundles: plain build bakes
+`"free"`, its demo sign-in stores tier `free`, `#/snd` shows the teaser with its
+"Unlock with Pro" CTA, and the F1 checklist still renders; snapshot build bakes
+`"pro"`, signs in at `pro`, and renders real USDA PSD balance sheets and the CFTC
+positioning desk with no teaser. On the real origin (`:4174/?demo=1`) there is no
+global, tier resolves `free`, `authMode()` is `demo` and `authToken()` is `null`.
+Zero console errors; lint clean; backend suite 84 green.
+
 ## 2026-07-25 · F1 — First-run activation checklist ("Set up your desk")
 
 A new account used to land on a dashboard with an empty watchlist panel and no

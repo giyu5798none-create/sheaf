@@ -112,12 +112,23 @@ export function authToken() {
 
 /* ---------- writes ---------- */
 
+// Sandbox tier for a demo sign-in, baked at BUILD time by build_share.py
+// (--demo-tier). This is deliberately NOT inferred from the page's contents: a
+// rule like "a snapshot is embedded, therefore Pro" is the wrong shape to keep in
+// the auth module of a product that sells tiers, even where it is contained. And
+// it is contained — a demo session holds the fake "demo" token, which authToken()
+// never sends and bootAuth() drops on a real origin, so this only changes what a
+// self-contained build shows its own reader, over data already baked into it.
+// A real origin has no such global and stays free.
+function demoDefaultTier() {
+  return window.__SHEAF_DEMO_TIER === "pro" ? "pro" : "free";
+}
+
 function demoSession(email) {
-  // Honest local sandbox: keeps the offline bundle / ?demo=1 preview alive.
-  // Tier survives across demo sessions via the stored blob. The real-data snapshot
-  // review build defaults to Pro so the reviewer sees the gated pages (S&D,
-  // Positioning, Tools, My Space) without hunting for the trial toggle.
-  const demoTier = state.tier || (window.__SHEAF_SNAPSHOT ? "pro" : "free");
+  // Honest local sandbox: keeps the offline bundle / ?demo=1 preview alive. A demo
+  // session already in memory keeps the tier it chose, so the sandbox's own
+  // upgrade/cancel sticks; a fresh sign-in takes the build's default.
+  const demoTier = state.demo ? state.tier : demoDefaultTier();
   state = { token: "demo", email, name: state.name || null, tier: demoTier, org: null, demo: true };
   persist();
   announce();

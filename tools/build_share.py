@@ -18,6 +18,15 @@ SNAPSHOT = "--snapshot" in sys.argv[2:]  # embed REAL data from the running back
 # still works, radar factors just read "Pro feature" in the bundle).
 TOKEN = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--token=")),
              os.environ.get("SHEAF_SNAPSHOT_TOKEN"))
+# Tier the bundle's own demo sign-in starts at. A review build (--snapshot) is a
+# hand-delivered evaluation artifact, so it opens at Pro — the reader sees the
+# gated pages over data already embedded in the file, granting nothing extra. A
+# plain bundle stays free, so the paywall and its unlock path are what a demo
+# shows. Stated here at build time rather than sniffed at runtime by auth.js.
+DEMO_TIER = next((a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--demo-tier=")),
+                 "pro" if SNAPSHOT else "free")
+if DEMO_TIER not in ("pro", "free"):
+    sys.exit("build_share: --demo-tier must be 'pro' or 'free'")
 
 
 def fetch_snapshot(api="http://127.0.0.1:8000", token=None):
@@ -185,10 +194,15 @@ if SNAPSHOT:
     )
     print(f"  snapshot: {len(snap)} endpoints, exported {ts}")
 
-# Replace the module script with the (optional snapshot +) inlined classic-script bundle
+# The sandbox tier travels WITH the build, so a file that opens at Pro says so
+# in its own source instead of auth.js guessing from what else is on the page.
+demo_script = "  <script>window.__SHEAF_DEMO_TIER=" + json.dumps(DEMO_TIER) + ";</script>\n"
+
+# Replace the module script with the (demo tier + optional snapshot +) inlined
+# classic-script bundle
 html = html.replace(
     '  <script type="module" src="./src/main.js"></script>',
-    snapshot_script + "  <script>\n" + bundle_js + "\n  </script>")
+    demo_script + snapshot_script + "  <script>\n" + bundle_js + "\n  </script>")
 
 with open(OUT, "w", encoding="utf-8") as fh:
     fh.write(html)
@@ -196,3 +210,4 @@ with open(OUT, "w", encoding="utf-8") as fh:
 print("Wrote", OUT)
 print("Modules bundled:", len(modules))
 print("Output size:", round(os.path.getsize(OUT) / 1024, 1), "KB")
+print("Demo sign-in tier:", DEMO_TIER)
