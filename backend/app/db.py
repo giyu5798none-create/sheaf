@@ -21,7 +21,7 @@ def now_iso():
 # schema.sql's CREATE TABLE names; update the two together.
 KNOWN_TABLES = frozenset({
     "agro_climate", "alerts", "billing_events", "climatology", "cot_reports",
-    "crop_condition", "curve_quotes", "futures_bars", "ingest_log",
+    "crop_condition", "curve_quotes", "events", "futures_bars", "ingest_log",
     "latest_quotes", "login_attempts", "news_items", "org_desks", "org_invites",
     "org_members", "org_watchlists", "orgs", "psd_data", "radar_snapshots",
     "report_calendar", "sessions", "user_prefs", "users", "watchlists",

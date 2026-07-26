@@ -20,6 +20,7 @@ import { pageSignal } from "../router.js";
 import { esc } from "../format.js";
 import { getJSON } from "../live.js";
 import { PRO_FEATURES, featureFromHash, proBadge } from "../paywall.js";
+import { track, flush } from "../telemetry.js";
 
 const CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
 
@@ -270,6 +271,7 @@ export function render(el, params = {}) {
       btn.textContent = "Unlocking…";
       try {
         await upgrade();          // gf:auth fires → navigate() → myspace renders
+        track("trial_start", { surface: "page" });
         location.hash = "#/myspace";
       } catch (e) {
         btn.textContent = "Start free 14-day trial";
@@ -294,6 +296,10 @@ export function render(el, params = {}) {
         const label = b.textContent;   // plain text by construction — the
         plans.forEach((p) => { p.disabled = true; });  // annual note is a sibling
         b.textContent = "Opening checkout…";
+        // Flush before the redirect: keepalive survives the unload, but the
+        // queue has to have been handed to fetch() first.
+        track("checkout_start", { plan: b.dataset.plan });
+        flush();
         try {
           location.href = await startCheckout(b.dataset.plan);
         } catch (e) {

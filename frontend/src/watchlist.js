@@ -25,6 +25,7 @@
 import { isLoggedIn, authMode, currentUser, authedCall, org } from "./auth.js";
 import { notice } from "./notice.js";
 import { migrateKey } from "./storage.js";
+import { track } from "./telemetry.js";
 
 const KEY = migrateKey(localStorage, "watchlist");
 // Mirrors the server cap (personal AND org) — sits ABOVE the 52-contract
@@ -113,7 +114,10 @@ export function toggleStar(sym) {
   if (mode() === "live") {
     // POST (not PUT) on star — CORS; see header comment.
     return authedCall(`/api/watchlist/${sym}`, { method: on ? "POST" : "DELETE" })
-      .then(() => on)
+      .then(() => {
+        if (on) track("star_add", { symbol: sym, scope: "personal" }); // adds only, once confirmed
+        return on;
+      })
       .catch((e) => {
         if (on) starred.delete(sym); else starred.add(sym); // revert the optimistic flip
         announce();
@@ -146,7 +150,10 @@ export function toggleOrgStar(sym) {
   if (on) orgStarred.add(sym); else orgStarred.delete(sym);
   announce();
   return authedCall(`/api/orgs/watchlist/${sym}`, { method: on ? "POST" : "DELETE" })
-    .then(() => on)
+    .then(() => {
+      if (on) track("star_add", { symbol: sym, scope: "org" });
+      return on;
+    })
     .catch((e) => {
       if (on) orgStarred.delete(sym); else orgStarred.add(sym); // revert the optimistic flip
       announce();

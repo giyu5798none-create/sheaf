@@ -15,6 +15,7 @@ import { pinnedRoot } from "../pin.js";
 import { starredSymbols } from "../watchlist.js";
 import { mountOnboarding } from "../onboarding.js";
 import { pageSignal } from "../router.js";
+import { track, navOnce } from "../telemetry.js";
 
 const throttled = (fn, ms) => { let t = 0; return (...a) => { const n = Date.now(); if (n - t >= ms) { t = n; fn(...a); } }; };
 
@@ -201,6 +202,11 @@ export function render(el) {
     if (sig?.aborted) return;
     const host = el.querySelector("#dash-flips");
     if (host) host.innerHTML = flipRows(list);
+    // Success path only — the catch below renders the "unavailable" state,
+    // which is not a feed the reader got to see.
+    if (host && navOnce("flip_feed_view")) {
+      track("flip_feed_view", { count: Array.isArray(list) ? list.length : 0 });
+    }
   }).catch(() => {
     const host = el.querySelector("#dash-flips");
     if (host) host.innerHTML = flipRows(null);

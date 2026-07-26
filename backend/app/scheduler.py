@@ -20,6 +20,7 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from . import db, radar
+from .api.telemetry import purge_old_events
 from .auth import purge_expired_sessions, purge_stale_attempts
 from .ingestion import base
 from .ingestion.connectors import (yahoo_futures, open_meteo, nasa_power, nass_quickstats,
@@ -170,13 +171,18 @@ async def _sessions_job():
     # C1 hygiene: the lazy purge in _user_for_token only catches tokens that
     # get presented again — sweep the abandoned ones daily. C6 rides along:
     # throttle rows older than their 15-min window are dead weight too (the
-    # count queries already ignore them; this just keeps the table tiny).
+    # count queries already ignore them; this just keeps the table tiny). So
+    # does F5's telemetry retention — the 90-day window README.md promises is
+    # only true if something enforces it.
     purged = await _to_thread(purge_expired_sessions)
     if purged:
         log.info("purged %d expired session(s)", purged)
     stale = await _to_thread(purge_stale_attempts)
     if stale:
         log.info("purged %d stale login-attempt row(s)", stale)
+    old = await _to_thread(purge_old_events)
+    if old:
+        log.info("purged %d telemetry event(s) past retention", old)
 
 
 def _table_empty(table):

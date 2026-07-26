@@ -294,3 +294,23 @@ CREATE TABLE IF NOT EXISTS billing_events (  -- F4 webhook idempotency (api/bill
   type        TEXT NOT NULL,                 -- checkout.session.completed, …
   received_at TEXT NOT NULL                  -- ISO UTC
 );
+
+CREATE TABLE IF NOT EXISTS events (          -- F5 first-party telemetry (api/telemetry.py)
+  -- Deliberately thin. `ts` is the SERVER's receive time: the client sends its
+  -- own `t` in the batch and the API drops it, so no browser can write history.
+  -- No IP and no user agent reach this table, because the endpoint never reads
+  -- either. session_hash is a random per-TAB id minted client-side — it is not
+  -- derived from the auth token, so it cannot be reversed into an identity.
+  -- user_id is the only link to a person and it is nullable: logged-out events
+  -- are anonymous, and deleting an account SETs it NULL rather than erasing the
+  -- row (the funnel keeps its shape; the person leaves). Retention is 90 days,
+  -- swept by the sessions_cleanup job.
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts           TEXT NOT NULL,                -- ISO UTC (db.now_iso), lexicographic
+  user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,  -- NULL = anonymous
+  session_hash TEXT NOT NULL,                -- ^[A-Za-z0-9_-]{8,64}$, validated in the API
+  name         TEXT NOT NULL,                -- must be in api/telemetry.py ALLOWED
+  props        TEXT NOT NULL DEFAULT '{}'    -- JSON object; keys allowlisted per event
+);
+CREATE INDEX IF NOT EXISTS ix_events_name_ts ON events(name, ts);
+CREATE INDEX IF NOT EXISTS ix_events_user_ts ON events(user_id, ts);

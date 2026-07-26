@@ -47,7 +47,7 @@ function offline() {
 // (lives in location.search, so it survives hash navigation but not a link
 // shared without it). Governs the sign-in fallback only — an existing live
 // session is never demoted by the flag; everything else keys off state.demo.
-function demoContext() {
+export function demoContext() {
   return offline() || new URLSearchParams(location.search).get("demo") === "1";
 }
 

@@ -111,4 +111,39 @@ average that is explicitly **not investment advice**. Prices are delayed and
 unofficial — this is a pre-launch preview, not investment advice. Feed licensing
 notes: [docs/data-sources.md](docs/data-sources.md).
 
+## Telemetry (what we collect)
+
+Sheaf logs its own product usage, to its own backend. There are no third-party
+analytics SDKs — the [Content-Security-Policy](frontend/serve.py) would block
+them anyway — no advertising pixels, and no cookies used for tracking. The
+complete list of events, enforced by an allowlist in
+[backend/app/api/telemetry.py](backend/app/api/telemetry.py) (a test asserts
+this list and that allowlist stay identical):
+
+- `page_view` — which route was opened (and, on the home route, whether it rendered the landing page or the dashboard)
+- `star_add` — a symbol was added to a watchlist, personal or shared
+- `alert_create` — a price alert was created
+- `paywall_view` — a Pro upsell was shown, which feature, and whether it was the dialog or the page teaser
+- `paywall_cta` — that upsell's button was clicked
+- `trial_start` — a free trial began
+- `radar_view` — the Grain Radar was opened
+- `radar_pin` — the pinned free grain was changed
+- `flip_feed_view` — the posture-flip feed rendered, and how many flips it held
+- `checkout_start` — a subscription checkout was opened
+- `client_error` — a JavaScript error fired in the browser (message and source, truncated), so a broken build is visible without asking anyone to report it
+
+What is deliberately absent: **no IP addresses** and **no user agents** — the
+endpoint never reads either, which is why it also has no per-IP rate limiting.
+Timestamps are the server's, not the browser's. The session id in each event is
+a random per-tab value that is *not* derived from your login token. Event
+properties are limited to the keys listed above and capped in size, so a stray
+value cannot ride along.
+
+Events are kept **90 days**, then deleted by a daily job. Signed-out visits are
+recorded with no account attached; deleting your account unlinks its events
+(the row survives with no user) rather than leaving them attributed. The
+`?demo=1` sandbox and the offline share build send nothing at all.
+
+Reading the numbers: `backend/scripts/metrics_report.py --from 2026-07-01 --to 2026-07-26`.
+
 *Secrets (`backend/.env`) and the SQLite database are gitignored and never committed.*

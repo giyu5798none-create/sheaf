@@ -4,6 +4,7 @@
 
 import { isLoggedIn } from "./auth.js";
 import { closeAllOverlays } from "./overlays.js";
+import { trackPageView } from "./telemetry.js";
 
 const routes = [];
 let pageCtrl = null;
@@ -51,6 +52,11 @@ export function navigate() {
       else if (seg !== segs[i]) ok = false;
     });
     if (!ok) continue;
+    // Before render(): page code consults navOnce() during its own render,
+    // and this is what clears that per-navigation set. The pattern root names
+    // the route; the parsed segments are what make two contracts distinct
+    // without making "" and "#/home" two different pages.
+    trackPageView(p[0], segs.join("/"));
     render(view, params);
     markNav(p[0]);
     clearStaleInert(view);

@@ -133,6 +133,41 @@ Two properties worth knowing before changing this code:
   anything is applied, and every delivery is recorded in `billing_events` by
   event id so a retry is acknowledged rather than re-applied.
 
+## Telemetry (F5)
+
+`POST /api/telemetry` takes batched usage events from the frontend and stores
+the ones on its allowlist in the `events` table. No configuration and no keys —
+it is on wherever the backend is. The user-facing description of what this
+collects lives in the root [README](../README.md#telemetry-what-we-collect);
+`ALLOWED` in `app/api/telemetry.py` is what enforces it, and a test asserts the
+two agree.
+
+```bash
+# one event, anonymously — always 200, stores only what's allowlisted
+curl -s -X POST localhost:8000/api/telemetry -H 'Content-Type: application/json' \
+  -d '{"session":"tab-abcdefgh","events":[{"name":"page_view","props":{"route":"radar"}}]}'
+# {"ok":true,"stored":1}
+
+# the funnel (defaults to the last 28 days)
+.venv/bin/python -m scripts.metrics_report --from 2026-07-01 --to 2026-07-26
+```
+
+Two properties worth knowing before changing this code:
+
+- **It never returns 4xx.** Unknown event names, unknown prop keys, malformed
+  JSON, a bad session id and oversize bodies are all dropped silently with a
+  200. The client fires these from a page it is about to leave and does not
+  retry, so an error status buys nothing and risks a console error or a blocked
+  unload. That rules out a pydantic body model (auto-422) and `_throttle_take`
+  (raises 429) — the body is read raw and parsed by hand, like the Stripe
+  webhook.
+- **It reads no IP and no user agent**, which is also why it has no per-client
+  rate limit: the throttle scopes are keyed by IP, and storing one to protect
+  the other would break the promise the endpoint exists to keep. The bound is
+  structural instead — ≤25 events per batch, a 32 KB body cap, per-value size
+  caps, and a 90-day retention sweep that rides the daily `sessions_cleanup`
+  job. Rate limiting belongs at the proxy when this deploys (G1/G3).
+
 ## Tests
 
 ```bash
@@ -157,15 +192,20 @@ expiry/sliding refresh, C4 PBKDF2 cost + transparent rehash), tier resolution
 and server-side pro gating (A1) incl. trial mechanics (A2) and org-derived
 pro, server caps (A3), the durable credential throttle (C6), the refresh
 admin gate + cooldown (C2), SQL identifier guards (C7), the public free
-surface as a regression fence, and `frontend/serve.py`'s security headers
-(C3). Time-dependent rules are tested by rewriting the DB's ISO stamps, not
-by freezing the clock — every expiry in the app resolves at read time.
+surface as a regression fence, `frontend/serve.py`'s security headers (C3),
+and telemetry (F5 — the never-4xx contract on malformed/oversize/unknown
+input, the event and prop allowlists, anonymous vs attributed writes, the
+unlink-on-account-delete, retention, and the funnel arithmetic). Time-dependent
+rules are tested by rewriting the DB's ISO stamps, not by freezing the clock —
+every expiry in the app resolves at read time.
 
 ## Layout
 
 - `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler; `GF_DISABLE_SCHEDULER=1` skips the scheduler for tests)
 - `app/api/routes.py` — `/api/health|quotes|bars|regions|news|meta|refresh`
 - `app/api/billing.py` — `/api/billing/checkout|webhook|portal` (Stripe; off without keys)
+- `app/api/telemetry.py` — `POST /api/telemetry` (allowlisted first-party events; never 4xxs) + the 90-day retention purge
+- `scripts/metrics_report.py` — stdlib funnel report over those events
 - `app/scheduler.py` — APScheduler jobs + `SOURCES` registry (also backs refresh)
 - `app/ingestion/connectors/` — one module per source; `yahoo_futures` is primary,
   `barchart`/`databento_cme` are typed stubs for licensed keys, `stooq` is disabled

@@ -24,6 +24,7 @@ import { isLoggedIn, tier, upgrade, trialUsed } from "./auth.js";
 import { openAuthModal } from "./authmodal.js";
 import { registerOverlay } from "./overlays.js";
 import { esc } from "./format.js";
+import { track, navOnce } from "./telemetry.js";
 
 // The three actually-gated features, described once. blurb = one honest line;
 // benefits = 3 short, true strings (no fabricated realtime / payment claims).
@@ -206,7 +207,16 @@ export function mountTeaser(el, featureKey) {
   wrap.appendChild(lock);
   el.appendChild(wrap);
 
-  lock.querySelector(".pw-teaser-cta")?.addEventListener("click", () => openUpgradeDialog(featureKey));
+  lock.querySelector(".pw-teaser-cta")?.addEventListener("click", () => {
+    track("paywall_cta", { feature: featureKey || "generic", surface: "teaser" });
+    openUpgradeDialog(featureKey);
+  });
+
+  // Deduped per navigation: the router re-renders a gated route on every
+  // gf:auth announce, and each of those would otherwise look like a new view.
+  if (navOnce(`paywall_view:${featureKey || "generic"}`)) {
+    track("paywall_view", { feature: featureKey || "generic", surface: "teaser" });
+  }
 }
 
 // Single-instance guard — mirrors authmodal.js. Only one Pro dialog at a time.
@@ -221,6 +231,9 @@ export function openUpgradeDialog(featureKey) {
   if (openCtrl) return;                 // already open
   if (!isLoggedIn()) { openAuthModal({ mode: "signin" }); return; } // sign in first
   if (tier() === "pro") return;         // already unlocked — nothing to sell
+
+  // Not nav-deduped, unlike the teaser: each open is a discrete user action.
+  track("paywall_view", { feature: featureKey || "generic", surface: "dialog" });
 
   const f = feat(featureKey);
   const app = document.querySelector(".app");
@@ -278,14 +291,17 @@ export function openUpgradeDialog(featureKey) {
     else document.getElementById("view")?.focus({ preventScroll: true });
   }
 
-  // TODO(STRIPE — prompt F4): this trial-start call is what a redirect to
-  // Stripe Checkout replaces; see the block on backend /api/auth/upgrade.
+  // The dialog stays the TRIAL surface after F4: a full-page redirect to
+  // Stripe must not sit behind a dismissable modal, so checkout is offered on
+  // #/upgrade instead. See FIXLOG F4.
   primary.addEventListener("click", async () => {
     primary.disabled = true;
     primary.textContent = "Unlocking…";
     errEl.hidden = true;
+    track("paywall_cta", { feature: featureKey || "generic", surface: "dialog" });
     try {
       await upgrade();                  // gf:auth → main.js navigate() refreshes the view
+      track("trial_start", { surface: "dialog" });
       teardown();
     } catch (e) {
       if (e.status === 409) {           // trial spent (server is the referee, e.g. stale client state)

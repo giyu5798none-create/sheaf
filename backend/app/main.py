@@ -26,6 +26,7 @@ from .api.billing import router as billing_router
 from .api.orgs import router as orgs_router
 from .api.prefs import router as prefs_router
 from .api.routes import router
+from .api.telemetry import router as telemetry_router
 from .api.watchlists import router as watchlists_router
 from .auth import router as auth_router
 from .scheduler import start_scheduler, shutdown_scheduler
@@ -84,6 +85,7 @@ app.include_router(watchlists_router)
 app.include_router(prefs_router)
 app.include_router(orgs_router)
 app.include_router(billing_router)
+app.include_router(telemetry_router)
 
 
 @app.get("/")

@@ -3,6 +3,168 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-26 · F5 — first-party telemetry (allowlisted, anonymous by default)
+
+Sheaf can now see which doors get opened. `POST /api/telemetry` takes batched
+events from the frontend and stores only what an allowlist recognises — eleven
+event names, each with its own set of permitted prop keys — into a new `events`
+table. `frontend/src/telemetry.js` queues them and flushes every 30s, on tab
+hide, and on unload. `backend/scripts/metrics_report.py` prints the funnel
+(signups → activation → paywall views by feature → trials → D7 return) as a
+stdlib CLI, which replaces a dashboard until there is traction worth charting.
+
+No third-party SDK is involved, which is both the point and the constraint: C3's
+CSP would block one anyway, and this product's pitch is that it doesn't lie about
+its data. So the endpoint reads no IP and no user agent — not for storage, not
+for logging, not for rate limiting — the session id in each event is a random
+per-tab value that is never derived from the auth token, and timestamps are the
+server's. The user-facing statement of all this lives in README.md and on the
+account page; `ALLOWED` in `app/api/telemetry.py` is what enforces it, and a test
+fails if the two ever disagree.
+
+### It never 4xxs, and that shapes the code
+
+Telemetry fires from a page the user is leaving and is never retried, so an
+error status buys nothing and risks a console error or a blocked unload. Every
+malformed batch — bad JSON, wrong root type, unknown event name, unknown prop
+key, bad session id, oversize body — returns `200 {"ok":true,"stored":n}` with
+the garbage dropped. Two consequences worth knowing before editing:
+
+- **No pydantic body model.** It would auto-422 on malformed JSON before the
+  handler ran. The body is read raw and parsed by hand, exactly like the Stripe
+  webhook, for exactly the same reason.
+- **No `_throttle_take`.** It raises 429 — and it keys its scopes on client IP,
+  which this endpoint has promised not to touch. Abuse is bounded structurally
+  instead: ≤25 events per batch, a 32 KB body cap, per-value size caps, the
+  allowlist itself, and 90-day retention. Real rate limiting belongs at the
+  proxy when this deploys (G1/G3), and the README says so.
+
+An over-cap batch stores its **first** 25 rather than dropping the delivery: a
+conforming client never exceeds the cap, and when something does, the earliest
+events are the ones a funnel cares about.
+
+### Deviations from the prompt, all deliberate
+
+- **`fetch(…, {keepalive:true})`, not `navigator.sendBeacon`.** sendBeacon can't
+  set an `Authorization` header, so every event would have arrived anonymous —
+  and a beacon carrying an `application/json` Blob is a preflighted cross-origin
+  request, which beacons cannot perform (app on :4173, API on :8000). keepalive
+  gives the same survives-the-unload guarantee *with* headers.
+- **Server timestamps.** The client's `t` rides the wire shape the prompt
+  specified and is then ignored, so no browser writes history.
+- **`events.user_id` is `ON DELETE SET NULL`**, not a cascade: deleting an
+  account unlinks its events rather than shredding the funnel. The delete
+  endpoint does it explicitly alongside its other child-row work.
+- **`paywall_cta` is only the two commit-intent handlers** (the dialog's trial
+  button, the teaser's unlock). The other four CTAs merely open the dialog,
+  which already records a `paywall_view`.
+- **An eleventh event, `client_error`**, retires the `TODO(F5 telemetry)` hook
+  the review left in `errwatch.js` — that hook is how "the badge stayed honest"
+  becomes measurable. The pull direction is inverted from the TODO's wording:
+  errwatch imports nothing (it must load before whatever breaks), so telemetry
+  diffs `getErrorSummary()` on its own flush instead of errwatch pushing.
+
+### Where the prompt was stale (the twelfth in a row)
+
+The flip feed it says to instrument on the radar page has lived on the
+**dashboard** since F2; `#/radar` only carries inline flip chips. The account
+page has six sections, not five. And the double-render the instrumentation has
+to survive is worse than the cold boot F4 documented: *every* `gf:auth`
+announce re-renders the current route, including the post-checkout poll that
+calls `refreshAccount()` every 2s for a minute — ~30 re-renders of one page.
+One mechanism absorbs all of it (`trackPageView`'s key check), and `navOnce()`
+shares that same per-navigation state with the teaser, the radar page and the
+flip feed rather than each inventing its own guard.
+
+### Two real gaps the browser walks found, both in the same key
+
+The page_view dedupe key was wrong twice, in opposite directions, and each
+error was invisible until a walk was actually watched end to end.
+
+**Too coarse.** The first walk produced no `page_view` for the dashboard after
+signup. `#/home` renders two entirely different pages depending on auth, and
+signing in changes which one is mounted *without changing the hash* — so a
+hash-keyed dedupe read the landing→dashboard transition as a re-render and
+dropped it, losing the first event of every new account's session.
+
+**Too fine.** The literal VERIFY run then showed *two* identical
+`{route:"home", view:"landing"}` rows for a single visit. An empty hash and
+`#/home` are the same page, but they are different strings — so the auth
+guard's `location.hash = "#/home"` bounce (what happens whenever a logged-out
+visitor touches a gated route) re-counted the landing view. That one inflates
+the top of the funnel, where the conversion rates all divide.
+
+The key is now built from the router's **parsed path** plus the
+landing/dashboard discriminator: `""` and `"#/home"` collapse to one view,
+`contract/ZC` and `contract/ZW` stay distinct, and the auth transition counts.
+The generalisation is worth keeping: a dedupe key has to name exactly what
+decides which page renders — no more, and no less, than that.
+
+### Verified
+
+Backend: **185 tests green** (159 before; 26 new across `test_telemetry.py` and
+`test_telemetry_report.py`), mutation-probed — disabling the name allowlist, the
+prop filter, the batch cap, the session-id check, and inverting the retention
+sweep each fail the suite. A live curl matrix confirmed the never-4xx contract
+against the running backend, and `sqlite3` confirmed only allowlisted names ever
+landed.
+
+Browser walk on the real rig, as a throwaway free account: landing (anonymous)
+→ signup → dashboard → star ZC → radar → gated page teaser → teaser CTA →
+dialog → trial. Every step produced exactly the expected row, `star_add` carried
+`{symbol, scope}`, `flip_feed_view` carried its count, and the paywall chain
+recorded teaser view → teaser CTA → dialog view → dialog CTA → `trial_start`.
+Twelve synthetic `gf:auth` announces at `#/markets` produced **one** page_view.
+With the telemetry route forced to 500 and then to a hard network failure, the
+app had zero uncaught errors, zero toasts, and kept rendering. `?demo=1` sent
+**zero** requests. Deleting the account left its 20 events in place with zero
+still attributed. `metrics_report.py` prints a sane funnel over the real DB.
+
+Share bundle regenerated: **54 modules**, 0 leaked imports, boots clean (10 nav
+links, 52 board rows, 8 radar rows) and sends nothing in demo context. Note for
+future bundle checks: serving the bundle through `frontend/serve.py` **cannot**
+work — C3's `script-src 'self'` blocks its single inline script — so it runs
+from `file://` or from a plain CSP-less server, never from serve.py.
+
+### The prompt's VERIFY block, run literally (2026-07-26)
+
+All four legs, re-run as one clean sequence after the fix above.
+
+1. **signup → star → radar → paywall → trial, as a fresh user** (cleared
+   storage, new account). The trail is one row per action, in order:
+   `page_view{home,landing}` anonymous · `page_view{home,dashboard}` ·
+   `flip_feed_view{count:21}` · `page_view{markets}` ·
+   `star_add{ZC,personal}` · `page_view{radar}` · `radar_view{ZC}` ·
+   `page_view{snd}` · `paywall_view{snd,teaser}` · `paywall_cta{snd,teaser}` ·
+   `paywall_view{snd,dialog}` · `paywall_cta{snd,dialog}` ·
+   `trial_start{dialog}`. No duplicates, no gaps, zero console errors.
+   `SELECT DISTINCT name FROM events` over the whole table returns only
+   allowlisted names.
+2. **Bogus event name by curl → 200, not stored.** A batch pairing
+   `totally_made_up` with a legitimate `page_view` answered
+   `{"ok":true,"stored":1}` at HTTP 200; the table gained exactly one row, the
+   invented name appears nowhere, and the `sneaky` prop key was stripped from
+   the event that *was* kept.
+3. **`metrics_report.py` prints a sane funnel** — 50 events, 2 signups, paywall
+   views broken out by feature and surface, trials, D7. It also demonstrated
+   its own footnote: trials read `2  (events: 3)`, the extra event belonging to
+   a deleted test account whose row survived anonymised, which is precisely
+   what `ON DELETE SET NULL` is for.
+4. **Telemetry route 500ing — zero user-visible impact.** Simulated for real
+   rather than at the client: the route was temporarily patched to raise before
+   its own error handling, the backend restarted, and every telemetry POST then
+   failed (as an outright rejected promise, since the 500 carries no CORS
+   headers — harsher than a clean 500). Through that, `#/markets` rendered 52
+   rows, `#/radar` 8, `#/news` 30 items, `#/account` its new Privacy section, a
+   star still saved, and there were **no toasts and no uncaught errors**. The
+   patch was reverted and the restored route re-checked at 200. The
+   server-side fault path is separately covered by a unit test that makes
+   `db.connect` raise and asserts a 200.
+
+Gates re-run after the fix: `check_frontend.py` clean (54 modules), 185 tests
+green, bundle rebuilt at 54 modules. Throwaway accounts deleted — 0 test
+accounts remain, and every event in the table is now unattributed.
+
 ## 2026-07-26 · F4 — Stripe billing (replacing the honest no-card trial)
 
 Sheaf can take a payment. Stripe-hosted Checkout at **$49/mo or $470/yr**, a

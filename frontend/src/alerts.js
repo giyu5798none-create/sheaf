@@ -16,6 +16,7 @@ import { isLoggedIn, tier, authMode, currentUser, authedCall } from "./auth.js";
 import { esc, formatPrice, arrowSvg } from "./format.js";
 import { dropdown } from "./topbar.js";
 import { migrateKey } from "./storage.js";
+import { track } from "./telemetry.js";
 
 const KEY = migrateKey(localStorage, "alerts");
 const MAX_ALERTS = 20;
@@ -187,6 +188,7 @@ export async function createAlert({ symbol, op, threshold }) {
   alerts.push(row);
   if (mode() !== "live") saveLocal();
   sync();
+  track("alert_create", { symbol: c.symbol });
   return row;
 }
 

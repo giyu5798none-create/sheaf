@@ -28,6 +28,7 @@ import { openUpgradeDialog, proBadge } from "../paywall.js";
 import { pinnedRoot, setPinnedRoot } from "../pin.js";
 import { tier } from "../auth.js";
 import { pageSignal } from "../router.js";
+import { track, navOnce } from "../telemetry.js";
 
 // Selected root survives contract-page detours (the screener/positioning idiom).
 const radState = { root: "ZC" };
@@ -259,6 +260,7 @@ function focusHtml(read, flip) {
 
 export function render(el) {
   markRadarVisited(); // onboarding step 2 — a no-op unless a checklist is live
+  if (navOnce("radar_view")) track("radar_view", { root: radState.root });
   // Full-bleed terminal — break out of the centered 1240px column (My Space's
   // mechanism); restore it when leaving so other pages stay centered.
   el.classList.add("view-wide");
@@ -383,6 +385,7 @@ export function render(el) {
     btn.textContent = "Pinning…";
     try {
       await setPinnedRoot(root); // resolves after the pref is durable → gf:pin
+      track("radar_pin", { root });
     } catch {
       btn.disabled = false;
       btn.textContent = `Pin ${root}`;

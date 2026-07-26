@@ -154,6 +154,13 @@ export function render(el) {
                <div class="plan-actions"><a class="ms-btn ms-btn-accent" href="#/org">Organization console</a></div>`}
       </section>
 
+      <section class="acct-sec" aria-labelledby="ac-h-privacy">
+        <h2 id="ac-h-privacy">Privacy</h2>
+        <p class="sec-sub">We log feature-usage events tied to your account to improve Sheaf —
+          which pages and features get used. No third parties, no IP addresses, no browser
+          fingerprints. Events are kept 90 days, and deleting your account unlinks them.</p>
+      </section>
+
       <section class="acct-sec danger-sec" aria-labelledby="ac-h-danger">
         <h2 id="ac-h-danger">Danger zone</h2>
         <p class="sec-sub">Permanently deletes your account and all sessions. This cannot be undone.</p>

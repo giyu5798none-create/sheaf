@@ -451,6 +451,28 @@ def optional_pro(authorization: str = Header(default=None)):
     return row if _effective_tier(row) == "pro" else None
 
 
+def optional_account(authorization: str = Header(default=None)):
+    """Softest of the three: the account row behind ANY valid bearer — any tier,
+    trial state irrelevant — and None for everything else (absent, malformed,
+    expired, unknown). Never raises. optional_pro cannot stand in here: it
+    returns None for a perfectly valid FREE session, which is most of the
+    people a funnel needs to count.
+
+    Built for telemetry (F5), where attribution is best-effort by definition: a
+    stale token must degrade an event to anonymous, not fail a request the
+    client fires and forgets. Note this still slides session expiry and touches
+    last_seen through _user_for_token — an open tab that is emitting events IS
+    an active session, which is the honest reading."""
+    if not authorization:
+        return None
+    try:
+        token = _bearer(authorization)
+        with db.connect() as conn:
+            return _user_for_token(conn, token)
+    except HTTPException:
+        return None
+
+
 @router.post("/signup", status_code=201)
 def signup(creds: Credentials, request: Request, user_agent: str = Header(default=None)):
     _throttle_take(request, "signup")
@@ -714,6 +736,10 @@ def delete_account(body: AccountDelete, authorization: str = Header(default=None
                 conn.execute("DELETE FROM orgs WHERE id = ?", (mem["org_id"],))
             else:
                 conn.execute("DELETE FROM org_members WHERE user_id = ?", (row["id"],))
+        # Telemetry is UNLINKED, not deleted (events.user_id is ON DELETE SET
+        # NULL): the person leaves, the anonymous funnel shape stays. Explicit
+        # here for the same reason as the deletes below.
+        conn.execute("UPDATE events SET user_id = NULL WHERE user_id = ?", (row["id"],))
         # Explicit child-row deletes — belt and braces even with PRAGMA
         # foreign_keys=ON (db.connect); order: alerts, sessions, then the user.
         conn.execute("DELETE FROM alerts WHERE user_id = ?", (row["id"],))

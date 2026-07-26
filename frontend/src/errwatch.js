@@ -4,8 +4,9 @@
 // watching. This module counts window "error"/"unhandledrejection" events,
 // dedupes by message + source line, and reports at most ONE consolidated
 // console.warn per signature per 60s window — visibility without adding to
-// the noise. No network reporting yet — that ships with telemetry (F5); see
-// the TODO hook in capture().
+// the noise. Network reporting is telemetry.js's job: it PULLS
+// getErrorSummary() on its flush timer (this module imports nothing, so it can
+// load before whatever breaks).
 
 const WINDOW_MS = 60_000;
 const WARN_AFTER = 3; // repeats within one window before we speak up
@@ -38,8 +39,10 @@ function capture(message, source) {
     e.warned = true; // one consolidated line per signature per window
     console.warn(`[errwatch] ×${e.count} total (${e.winCount} in ${WINDOW_MS / 1000}s): ${sig}`);
   }
-  // TODO(F5 telemetry): beacon hook — batch-send getErrorSummary() here once
-  // a telemetry endpoint exists.
+  // F5: telemetry.js pulls getErrorSummary() on its own flush cadence and
+  // reports what's new as client_error. The pull direction is deliberate —
+  // this module imports nothing so it can load before anything it may have to
+  // report on, and batching here would mean sending on the error path.
   paintBadge();
 }
 
