@@ -14,8 +14,11 @@ import { openAuthModal } from "../authmodal.js";
 const CHECK = `<span class="pb-ico pb-yes" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>`;
 const CROSS = `<span class="pb-ico pb-no" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></span>`;
 
-// Pricing tiers — display only for now (billing isn't wired up; the fine print
-// says so). Ported from the "dark-gradient-pricing" shadcn component.
+// Pricing tiers. Ported from the "dark-gradient-pricing" shadcn component.
+// These are the PRODUCT's published prices, shown to logged-out visitors — the
+// CTAs funnel into sign-up, and paid checkout lives behind the account on
+// #/upgrade (which is also the only page that knows whether this deployment has
+// Stripe keys). Desk/Enterprise remain contact-only and genuinely unbilled.
 const TIERS = [
   {
     tier: "Free", price: "$0/mo", bestFor: "One grain, in full depth, forever.", cta: "Get started free", join: true,
@@ -29,7 +32,7 @@ const TIERS = [
     ],
   },
   {
-    tier: "Pro", price: "$29/mo", bestFor: "For the working trader.", cta: "Start free trial", featured: true,
+    tier: "Pro", price: "$49/mo", bestFor: "For the working trader.", cta: "Start free trial", featured: true,
     benefits: [
       [true, "Everything in Free"],
       [true, "All 8 grains — full factors & posture history"],
@@ -189,7 +192,7 @@ export function render(el) {
         <p class="es-copy"><span class="es-tier">Enterprise</span> — SSO · licensed real-time exchange data · SLA · seat volume</p>
         <button type="button" class="price-cta es-cta" data-contact>Contact us</button>
       </div>
-      <p class="price-fine" id="price-fine">Pricing preview — billing isn't wired up. Pro starts as a 14-day free trial (one per account, no card); Desk and Enterprise are contact-only for now.</p>
+      <p class="price-fine" id="price-fine">Pro starts as a 14-day free trial — one per account, no card. Desk and Enterprise are contact-only for now.</p>
     </section>
 
     <section class="join-band" data-reveal>

@@ -90,10 +90,17 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT,                      -- optional, ≤60 chars, NULL = show email
   trial_started_at TEXT,                  -- ISO UTC; non-NULL = the one free trial is spent
   trial_ends_at    TEXT,                  -- ISO UTC; past + tier='pro' ⇒ effective tier free
-  pw_iters   INTEGER NOT NULL DEFAULT 100000 -- PBKDF2 cost THIS row's hash was made at (C4).
+  pw_iters   INTEGER NOT NULL DEFAULT 100000, -- PBKDF2 cost THIS row's hash was made at (C4).
                                           -- Writers always stamp it explicitly; the default
                                           -- only backfills pre-C4 rows (all hashed at 100k).
                                           -- Login re-hashes below-current rows transparently.
+  -- F4 billing. These three are written ONLY by the Stripe webhook
+  -- (api/billing.py) and read by auth._effective_tier, which resolves an active
+  -- subscription to Pro at READ time — deliberately WITHOUT touching users.tier,
+  -- the same no-stored-state discipline as the A2 trial columns above.
+  stripe_customer_id TEXT,                -- cus_…; set on first checkout, then reused
+  subscription_status TEXT,               -- Stripe's own word: active|trialing|past_due|canceled|…
+  subscription_current_period_end TEXT    -- ISO UTC; access survives to here even once canceled
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -274,3 +281,16 @@ CREATE TABLE IF NOT EXISTS login_attempts (  -- C6 durable credential throttle (
   at    TEXT NOT NULL                        -- ISO UTC; compared lexicographically
 );
 CREATE INDEX IF NOT EXISTS ix_login_attempts_scope ON login_attempts(scope, at);
+
+CREATE TABLE IF NOT EXISTS billing_events (  -- F4 webhook idempotency (api/billing.py)
+  -- Stripe retries a webhook until it 2xxs, and can deliver the same event more
+  -- than once regardless — so every delivery is recorded here by Stripe's own
+  -- event id, and a second arrival is acknowledged without re-applying. The
+  -- INSERT rides the SAME transaction as the account write it guards: db.connect()
+  -- commits only on a clean exit, so a failure mid-apply leaves NO row and the
+  -- retry genuinely re-runs. This table is the log of what was applied, not of
+  -- what arrived; it holds no payload (Stripe's dashboard is that record).
+  id          TEXT PRIMARY KEY,              -- evt_…
+  type        TEXT NOT NULL,                 -- checkout.session.completed, …
+  received_at TEXT NOT NULL                  -- ISO UTC
+);

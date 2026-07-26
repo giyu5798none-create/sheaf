@@ -9,7 +9,7 @@
 
 import { esc } from "../format.js";
 import { pageSignal } from "../router.js";
-import { currentUser, authMode, tier, baseTier, org, displayName, updateProfile, changePassword, listSessions, revokeSession, revokeOtherSessions, deleteAccount, logout, downgrade, trialActive, trialUsed, trialDaysLeft, trialEndsAt } from "../auth.js";
+import { currentUser, authMode, tier, baseTier, org, displayName, updateProfile, changePassword, listSessions, revokeSession, revokeOtherSessions, deleteAccount, logout, downgrade, trialActive, trialUsed, trialDaysLeft, trialEndsAt, subscription, subscribed, billingPortal } from "../auth.js";
 
 const PLAN_LABEL = { free: "Free", desk: "Desk", enterprise: "Enterprise" };
 
@@ -46,6 +46,11 @@ export function render(el) {
   const demo = authMode() !== "live";
   const dis = demo ? " disabled" : "";
   const bt = baseTier(); // individual plan — drives the plan chip
+  const sub = subscription();       // display only — access is decided server-side
+  const paid = subscribed();        // a live paid plan, as opposed to a trial or an org seat
+  const subEnds = sub?.currentPeriodEnd
+    ? new Date(sub.currentPeriodEnd).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+    : "";
   const et = esc(tier());     // effective plan — desk membership can lift this to pro
   const o = org();
 
@@ -112,20 +117,25 @@ export function render(el) {
       <section class="acct-sec" aria-labelledby="ac-h-plan">
         <h2 id="ac-h-plan">Plan</h2>
         <div class="plan-row">
-          <span class="acct-tier ${et}">${trialActive() ? "PRO · TRIAL" : et.toUpperCase()}</span>
-          <span class="sec-sub plan-copy">${trialActive()
+          <span class="acct-tier ${et}">${paid ? "PRO" : trialActive() ? "PRO · TRIAL" : et.toUpperCase()}</span>
+          <span class="sec-sub plan-copy">${paid
+            ? "Pro active — paid subscription"
+            : trialActive()
             ? `Pro trial — ${esc(trialDaysLeft())}d left · ends ${esc(fmtTrialEnd())}`
             : et === "pro" && bt === "pro"
               ? "Pro active"
               : "Free terminal — markets, news, and field weather. Pro adds your own desk on a split-second tape."}</span>
         </div>
-        ${et === "pro" && bt === "free" ? `<p class="plan-org-note">Pro included with ${esc(o?.name ?? "your organization")} (Desk)</p>` : ""}
-        ${trialUsed() ? `<p class="plan-org-note">The one free 14-day trial has been used${trialEndsAt() ? ` (ran until ${esc(fmtTrialEnd())})` : ""} — billing isn't wired up yet, so Pro returns when checkout lands.</p>` : ""}
+        ${o && et === "pro" && bt === "free" && !paid ? `<p class="plan-org-note">Pro included with ${esc(o.name)} (Desk)</p>` : ""}
+        ${paid ? `<p class="plan-org-note">Paid plan${sub?.status === "canceled" ? " — ends" : " — renews"}${subEnds ? ` ${esc(subEnds)}` : ""}${sub?.status === "past_due" ? " · last payment failed, update your card" : ""}. Billed through Stripe.</p>` : ""}
+        ${trialUsed() && !paid ? `<p class="plan-org-note">The one free 14-day trial has been used${trialEndsAt() ? ` (ran until ${esc(fmtTrialEnd())})` : ""} — <a href="#/upgrade">see plans</a> to subscribe.</p>` : ""}
         <div class="plan-actions">
           ${et === "free" ? `<a class="ms-btn ms-btn-accent" href="#/upgrade">Upgrade to Pro</a>` : ""}
-          ${et === "pro" && bt === "pro" ? `<button type="button" class="ms-btn" id="ac-cancel-trial">${trialActive() ? "Cancel Pro trial" : "Cancel Pro"}</button>` : ""}
+          ${paid ? `<button type="button" class="ms-btn" id="ac-manage-billing">Manage billing</button>` : ""}
+          ${et === "pro" && bt === "pro" && !paid ? `<button type="button" class="ms-btn" id="ac-cancel-trial">${trialActive() ? "Cancel Pro trial" : "Cancel Pro"}</button>` : ""}
           <a class="ms-btn" href="#/upgrade">View pricing</a>
         </div>
+        <p class="af-err" id="ac-bill-err" role="alert"></p>
       </section>
 
       <section class="acct-sec" aria-labelledby="ac-h-org">
@@ -192,6 +202,22 @@ export function render(el) {
 
   $("ac-cancel-trial")?.addEventListener("click", async () => {
     try { await downgrade(); } catch { /* gf:auth repaints the plan on success; a failure leaves the tier as-is */ }
+  }, { signal: sig });
+
+  // Cancellation and card changes happen in Stripe's own portal — a full-page
+  // redirect, never a local cancel UI (F4). Stripe returns the customer here.
+  $("ac-manage-billing")?.addEventListener("click", async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    b.textContent = "Opening…";
+    try {
+      location.href = await billingPortal();
+    } catch (e) {
+      b.disabled = false;
+      b.textContent = "Manage billing";
+      const err = $("ac-bill-err");
+      if (err) err.textContent = e.message || "Couldn't open the billing portal. Please try again.";
+    }
   }, { signal: sig });
 
   /* ---------- 1. Profile ---------- */

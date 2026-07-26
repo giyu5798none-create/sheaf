@@ -3880,3 +3880,47 @@ table.tf-basis { width: 100%; border-collapse: collapse; font-size: 12.5px; min-
 .rad-detail-grid-lock { grid-template-columns: 1fr; }
 
 .dash-rrow-lock { display: inline-flex; align-items: center; color: var(--text-muted); }
+
+/* ══════════ F4: checkout controls on the upgrade page ══════════ */
+/* Two plan buttons side by side, wrapping to a column on narrow screens. The
+   annual saving is a sibling of its button rather than inside it, so both
+   buttons stay plain-text (clean accessible names, and no innerHTML round-trip
+   when a label is restored after an error). */
+.pw-pay-plans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+}
+.pw-pay-plans .btn-gold,
+.pw-pay-plans .btn-ghost { min-height: 46px; padding: 0 var(--sp-5); }
+.pw-pay-annual { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.pw-pay-save {
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.pw-pay-or { margin: 0; font-size: 12px; color: var(--text-muted); }
+/* Post-checkout return states (confirming / cancelled / slow webhook). */
+.upgrade-note {
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+@media (max-width: 520px) {
+  /* align-self overrides the centring .pw-pay puts on its children, so the
+     column fills the panel instead of shrink-wrapping to the label text. */
+  .pw-pay-plans { flex-direction: column; align-items: stretch; align-self: stretch; }
+  /* Drop the saving under its button rather than beside it: side by side, the
+     badge eats the row's width and the annual button ends up visibly narrower
+     than the monthly one. Stacked, both buttons match. */
+  .pw-pay-annual { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); }
+  .pw-pay-save { text-align: center; }
+}

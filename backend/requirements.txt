@@ -10,3 +10,16 @@ uvicorn==0.30.6
 httpx==0.27.2
 APScheduler==3.10.4
 python-dotenv==1.0.1
+
+# Stripe billing (F4). The ONE allowed exception to the stdlib-first rule —
+# card handling is not something to hand-roll, and Checkout is hosted so no
+# card data ever reaches this codebase.
+stripe==15.3.1
+# stripe hard-requires `requests`, which is why the httpx note above does not
+# extend to it. Both transitive pins below are load-bearing on this machine:
+# urllib3 2.0.x raises ImportError outright under LibreSSL ("v2.0 only supports
+# OpenSSL 1.1.1+"), which would break the WHOLE backend, not just billing.
+# 2.6.3 downgraded that to a NotOpenSSLWarning and is verified working here
+# (real TLS call to api.stripe.com). Re-verify before moving either pin.
+requests==2.32.5
+urllib3==2.6.3

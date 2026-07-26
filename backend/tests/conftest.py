@@ -132,7 +132,17 @@ def q(sql, args=()):
 
 def clear_scopes(like):
     with db.connect() as conn:
-        conn.execute("DELETE FROM login_attempts WHERE scope LIKE ?", (like,))
+        try:
+            conn.execute("DELETE FROM login_attempts WHERE scope LIKE ?", (like,))
+        except sqlite3.OperationalError:
+            # The schema only exists once the `client` fixture has entered
+            # TestClient and run the lifespan. A subset run holding only pure
+            # unit tests (`pytest -k precedence`, `pytest tests/test_config_
+            # naming.py`) never creates it, and since this runs from an autouse
+            # teardown the failure turned passing tests into ERRORs — noisy in
+            # exactly the situation where someone is narrowing down one test.
+            # Nothing to clean when there is no table.
+            pass
 
 
 @pytest.fixture(autouse=True, scope="session")

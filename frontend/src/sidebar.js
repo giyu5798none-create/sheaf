@@ -7,7 +7,7 @@
 // active link. Named single-line imports/exports — the share bundler requires it.
 
 import { PAGES } from "./nav.js";
-import { isLoggedIn, currentUser, authMode, tier, baseTier, org, logout, downgrade, trialActive, trialDaysLeft } from "./auth.js";
+import { isLoggedIn, currentUser, authMode, tier, baseTier, org, logout, downgrade, trialActive, trialDaysLeft, subscribed } from "./auth.js";
 import { openAuthModal } from "./authmodal.js";
 import { esc } from "./format.js";
 import { proBadge, openUpgradeDialog } from "./paywall.js";
@@ -51,11 +51,20 @@ export function initSidebar() {
     const u = currentUser();
     const initials = esc((u.name || u.email).slice(0, 2).toUpperCase());
     const eff = tier(), base = baseTier();
-    const deskPro = eff === "pro" && base === "free"; // Pro via a Desk org, not an individual trial
+    // Pro via a Desk org — which requires an ORG, not merely the shape
+    // "effective pro over a free base tier". A paid subscriber has exactly that
+    // shape too (F4 resolves subscriptions at read time and never writes
+    // users.tier), so inferring from the tiers alone told every paying customer
+    // their Pro came from an organization they are not in.
+    const deskPro = !!org() && eff === "pro" && base === "free" && !subscribed();
     const onTrial = trialActive();
+    const paid = subscribed();
     // Chip follows the EFFECTIVE tier (an expired trial reads FREE even though
-    // users.tier still says pro); an active trial wears its countdown.
-    const chip = deskPro ? "PRO · DESK" : onTrial ? `PRO · trial · ${esc(trialDaysLeft())}d left` : esc(eff.toUpperCase());
+    // users.tier still says pro); an active trial wears its countdown. A paid
+    // plan is checked BEFORE the trial: subscribing mid-trial leaves the trial
+    // dates on the account, and counting down at someone who has already paid
+    // reads as though their access is about to end.
+    const chip = deskPro ? "PRO · DESK" : paid ? "PRO" : onTrial ? `PRO · trial · ${esc(trialDaysLeft())}d left` : esc(eff.toUpperCase());
     const chipClass = eff === "pro" ? "pro" : "free";
     foot.innerHTML = `
       <button type="button" class="gf-sb-acct" id="gf-acct-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
@@ -78,7 +87,10 @@ export function initSidebar() {
           ? `<button type="button" role="menuitem" data-acct="upgrade">Upgrade to Pro${proBadge()}</button>`
           : deskPro
             ? `<div class="acct-proline">Pro · included with ${esc(org()?.name ?? "your organization")}</div>`
-            : onTrial
+            : subscribed()
+              ? `<div class="acct-proline">Pro · paid plan</div>
+                 <a href="#/account" role="menuitem">Manage billing</a>`
+              : onTrial
               ? `<div class="acct-proline">Pro trial — ${esc(trialDaysLeft())}d left</div>
                  <button type="button" role="menuitem" data-acct="cancel">Cancel Pro trial</button>`
               : `<div class="acct-proline">Pro active</div>

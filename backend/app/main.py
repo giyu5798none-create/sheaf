@@ -22,6 +22,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s — 
 
 from . import config, db
 from .api.alerts import router as alerts_router
+from .api.billing import router as billing_router
 from .api.orgs import router as orgs_router
 from .api.prefs import router as prefs_router
 from .api.routes import router
@@ -82,6 +83,7 @@ app.include_router(alerts_router)
 app.include_router(watchlists_router)
 app.include_router(prefs_router)
 app.include_router(orgs_router)
+app.include_router(billing_router)
 
 
 @app.get("/")

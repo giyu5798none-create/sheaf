@@ -412,4 +412,9 @@ def meta():
         "simSymbols": [s for s in YAHOO if not YAHOO[s]],
         "regions": [r["name"] for r in REGIONS],
         "nassConfigured": bool(config.NASS_API_KEY),
+        # Whether this deployment can take a payment (F4). The upgrade page
+        # offers checkout only when true; false ⇒ trial-only, which is the
+        # honest state of any build without Stripe keys. Deliberately a plain
+        # boolean — no key material, no price ids.
+        "billingConfigured": config.STRIPE_CONFIGURED,
     }

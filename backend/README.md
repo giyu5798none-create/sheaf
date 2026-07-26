@@ -92,6 +92,47 @@ replicate those headers — the exact policy and the reasoning live at the top
 of serve.py — and set `SHEAF_API` in the frontend server's environment so
 the CSP `connect-src` matches the real backend origin.
 
+## Billing (Stripe)
+
+Off by default. Without keys the whole billing surface 503s, `/api/meta` reports
+`billingConfigured: false`, and the app runs exactly as it did before — one
+no-card 14-day trial per account. Nothing else degrades.
+
+To switch it on, set all four in `.env` (any subset = off, with a startup
+warning), plus `SHEAF_APP_ORIGIN` if the browser app isn't served from the first
+`SHEAF_CORS` origin:
+
+```
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+STRIPE_PRICE_MONTHLY=price_...   # Pro monthly ($49)
+STRIPE_PRICE_ANNUAL=price_...    # Pro annual ($470)
+```
+
+The endpoint must be subscribed to `checkout.session.completed` and
+`customer.subscription.created|updated|deleted`. Locally:
+
+```
+stripe listen --forward-to localhost:8000/api/billing/webhook
+```
+
+**Launch-lock / promo codes** are dashboard configuration, not code: Checkout is
+created with `allow_promotion_codes=True`, so any coupon + promotion code you
+create in Stripe works immediately with no deploy. Nothing here is hardcoded to
+a specific offer.
+
+Two properties worth knowing before changing this code:
+
+- **The webhook never writes `users.tier`.** Billing state lives in
+  `users.subscription_status` / `subscription_current_period_end`, and
+  `auth._effective_tier` resolves it at read time (org seat → subscription →
+  trial). A lost or replayed webhook therefore cannot strand an account in the
+  wrong plan, and access lapses on its own at the period end.
+- **The webhook is authenticated solely by its Stripe signature** (it has no
+  session). Unsigned or mis-signed requests are rejected with 400 before
+  anything is applied, and every delivery is recorded in `billing_events` by
+  event id so a retry is acknowledged rather than re-applied.
+
 ## Tests
 
 ```bash
@@ -124,6 +165,7 @@ by freezing the clock — every expiry in the app resolves at read time.
 
 - `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler; `GF_DISABLE_SCHEDULER=1` skips the scheduler for tests)
 - `app/api/routes.py` — `/api/health|quotes|bars|regions|news|meta|refresh`
+- `app/api/billing.py` — `/api/billing/checkout|webhook|portal` (Stripe; off without keys)
 - `app/scheduler.py` — APScheduler jobs + `SOURCES` registry (also backs refresh)
 - `app/ingestion/connectors/` — one module per source; `yahoo_futures` is primary,
   `barchart`/`databento_cme` are typed stubs for licensed keys, `stooq` is disabled

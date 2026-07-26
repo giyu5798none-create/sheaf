@@ -20,11 +20,12 @@ def now_iso():
 # table/column NAMES into SQL validate them here first. KNOWN_TABLES mirrors
 # schema.sql's CREATE TABLE names; update the two together.
 KNOWN_TABLES = frozenset({
-    "agro_climate", "alerts", "climatology", "cot_reports", "crop_condition",
-    "curve_quotes", "futures_bars", "ingest_log", "latest_quotes",
-    "login_attempts", "news_items", "org_desks", "org_invites", "org_members",
-    "org_watchlists", "orgs", "psd_data", "radar_snapshots", "report_calendar",
-    "sessions", "user_prefs", "users", "watchlists", "weather_daily",
+    "agro_climate", "alerts", "billing_events", "climatology", "cot_reports",
+    "crop_condition", "curve_quotes", "futures_bars", "ingest_log",
+    "latest_quotes", "login_attempts", "news_items", "org_desks", "org_invites",
+    "org_members", "org_watchlists", "orgs", "psd_data", "radar_snapshots",
+    "report_calendar", "sessions", "user_prefs", "users", "watchlists",
+    "weather_daily",
 })
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -79,6 +80,16 @@ def _migrate(conn):
         # backfill default records the truth; login re-hashes below-current
         # rows the next time it verifies their password.
         conn.execute("ALTER TABLE users ADD COLUMN pw_iters INTEGER NOT NULL DEFAULT 100000")
+    # F4: Stripe billing state. Nullable with no default — NULL means "this
+    # account has never been through checkout", which is the honest starting
+    # value for every existing row and what _effective_tier reads as "no
+    # subscription, fall through to the trial rules".
+    if "stripe_customer_id" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN stripe_customer_id TEXT")
+    if "subscription_status" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN subscription_status TEXT")
+    if "subscription_current_period_end" not in u:
+        conn.execute("ALTER TABLE users ADD COLUMN subscription_current_period_end TEXT")
     s = cols("sessions")
     if "user_agent" not in s:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_agent TEXT")

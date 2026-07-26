@@ -22,7 +22,11 @@ const API = window.SHEAF_API || window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const KEY = migrateKey(localStorage, "session");
 const TIMEOUT_MS = 2500;
 
-let state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+// `sub` mirrors the server's subscription block ({status, currentPeriodEnd,
+// pro}) purely so the UI can SAY what the plan is. It never decides access —
+// the server resolves that in _effective_tier and the tier fields carry the
+// answer here (F4).
+let state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
 
 function persist() {
   try {
@@ -47,13 +51,17 @@ function demoContext() {
   return offline() || new URLSearchParams(location.search).get("demo") === "1";
 }
 
-async function call(path, { method = "POST", body, token } = {}) {
+// `timeout` overrides the 2.5s default for the rare call that legitimately
+// takes longer: creating a Stripe Checkout session is a round trip THROUGH our
+// backend TO Stripe, and aborting it early would strand the user on a dead
+// button while a session was in fact created (F4).
+async function call(path, { method = "POST", body, token, timeout = TIMEOUT_MS } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(API + path, {
     method, headers,
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeout),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -87,8 +95,29 @@ export function trialActive() { return state.tier === "pro" && !!state.trial && 
 // "trial used" UI states. False during an active trial and for pre-trial-era Pro.
 export function trialUsed() { return !!state.trial && !trialActive(); }
 
+// ---- subscription state (F4) ----
+// The server's block: {status, currentPeriodEnd, pro} — null when the account
+// has never checked out. For DISPLAY and for deciding whether to offer the
+// billing portal; access itself is always the tier fields above, which the
+// server already resolved. A demo/offline session never has one.
+export function subscription() { return state.sub || null; }
+// A paid plan is currently carrying this account (as opposed to a trial, an org
+// seat, or nothing) — the signal for "show Manage billing, not Start trial".
+// The period end is re-checked here, not just trusted from the last /me, so a
+// session left open across the renewal boundary degrades on its own exactly
+// like an expired trial does. The server re-derives it independently.
+export function subscribed() {
+  const s = state.sub;
+  if (!s || !s.pro) return false;
+  return !s.currentPeriodEnd || new Date(s.currentPeriodEnd).getTime() > Date.now();
+}
+
 export function tier() {
   if (state.org && (state.org.plan === "desk" || state.org.plan === "enterprise")) return "pro";
+  // A live subscription outranks trial expiry, mirroring the server's
+  // _effective_tier ordering — a customer who paid mid-trial must not be
+  // downgraded here by the trial clock the moment it runs out.
+  if (subscribed()) return "pro";
   if (state.tier === "pro" && trialLapsed()) return "free"; // expired trial ⇒ effective free
   return state.tier;
 }
@@ -142,7 +171,7 @@ async function credentialCall(path, email, password) {
   // "can't reach". Demo-degrading here would convert a failed credential
   // check into an apparent login — the C5 bug.
   const data = await call(path, { body: { email, password } });
-  state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, trial: data.user.trialEndsAt ?? null, demo: false };
+  state = { token: data.token, email: data.user.email, name: data.user.displayName ?? null, tier: data.user.tier, org: data.user.org ?? null, trial: data.user.trialEndsAt ?? null, sub: data.user.subscription ?? null, demo: false };
   persist();
   announce();
   return { demo: false };
@@ -153,7 +182,7 @@ export function signup(email, password) { return credentialCall("/api/auth/signu
 
 export async function logout() {
   const t = state.token;
-  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
   persist();
   announce();
   if (t && t !== "demo" && !offline()) {
@@ -203,15 +232,47 @@ export async function downgrade() {
   return data;
 }
 
-// Re-pull membership after an org mutation (create/join/rename/leave/transfer).
-// Live sessions only — demo/offline have no org — re-fetches /me, rebuilds the
-// full state blob, persists, and announces so the topbar + effective tier flip.
-export async function refreshOrg() {
+// Re-pull the account from /me and rebuild the full state blob: membership,
+// tier, trial and subscription. Live sessions only (demo/offline have neither
+// an org nor billing). Persists and announces, so the sidebar, router guard and
+// effective tier all follow. Used after an org mutation and, in F4, to poll for
+// a webhook landing after checkout.
+export async function refreshAccount() {
   if (authMode() !== "live") return;
   const me = await call("/api/auth/me", { method: "GET", token: state.token });
-  state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, demo: false };
+  state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, sub: me.subscription ?? null, demo: false };
   persist();
   announce();
+}
+
+// The name the org flows have always called it by — same function.
+export const refreshOrg = refreshAccount;
+
+/* ---------- billing (F4) ---------- */
+
+// Both return a Stripe-hosted URL for a FULL-PAGE redirect; neither ever sees
+// card data. The 12s timeout replaces the 2.5s default because each is a round
+// trip through our backend to Stripe — the default would abort a session that
+// Stripe then goes on to create, stranding the user.
+//
+// Demo sessions are refused locally rather than sent: the "demo" token would
+// 401 anyway, and a sandbox must not appear to start a real purchase.
+function requireLiveBilling() {
+  if (authMode() !== "live") {
+    throw Object.assign(new Error("Billing isn't available in the offline demo."), { demo: true });
+  }
+}
+
+export async function startCheckout(plan) {
+  requireLiveBilling();
+  const data = await call("/api/billing/checkout", { body: { plan }, token: state.token, timeout: 12000 });
+  return data.url;
+}
+
+export async function billingPortal() {
+  requireLiveBilling();
+  const data = await call("/api/billing/portal", { token: state.token, timeout: 12000 });
+  return data.url;
 }
 
 /* ---------- account management ---------- */
@@ -247,7 +308,7 @@ export async function revokeSession(sid) {
   requireLive();
   const r = await call(`/api/auth/sessions/${sid}`, { method: "DELETE", token: state.token });
   if (r.current) { // revoking your own session = logout
-    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
     persist();
     announce();
   }
@@ -262,7 +323,7 @@ export function revokeOtherSessions() {
 export async function deleteAccount(password) {
   requireLive();
   await call("/api/auth/account", { method: "DELETE", token: state.token, body: { password } });
-  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+  state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
   persist();
   announce(); // guard then routes to #/home
 }
@@ -283,7 +344,7 @@ export function bootAuth() {
   // token against the backend.
   if (state.demo) {
     if (demoContext()) return;
-    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+    state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
     persist();
     announce();
     return;
@@ -293,13 +354,13 @@ export function bootAuth() {
   // the session — feed-loss grace; live.js banners the outage (C5 keeps this).
   call("/api/auth/me", { method: "GET", token: state.token })
     .then((me) => {
-      state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, demo: false };
+      state = { token: state.token, email: me.email, name: me.displayName ?? null, tier: me.tier, org: me.org ?? null, trial: me.trialEndsAt ?? null, sub: me.subscription ?? null, demo: false };
       persist();
       announce();
     })
     .catch((e) => {
       if (e.status === 401) {
-        state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, demo: false };
+        state = { token: null, email: null, name: null, tier: "free", org: null, trial: null, sub: null, demo: false };
         persist();
         announce();
       }

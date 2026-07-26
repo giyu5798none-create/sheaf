@@ -74,5 +74,35 @@ CORS_ORIGINS = [
     ).split(",") if o.strip()
 ]
 
+# Where the browser app is served from — Stripe sends the customer back here
+# after Checkout / the billing portal. Defaults to the first CORS origin, which
+# is the same "where the frontend lives" answer expressed once; set it
+# explicitly in any deployment where the two legitimately differ.
+APP_ORIGIN = _env("SHEAF_APP_ORIGIN", default=(CORS_ORIGINS[0] if CORS_ORIGINS else "http://localhost:4173")).rstrip("/")
+
+# --- Stripe (F4) -----------------------------------------------------------
+# All four are required together: a half-configured billing surface is worse
+# than none (a checkout that 500s after the customer commits). Unset ⇒ the
+# whole billing surface degrades to the no-card trial and the app runs exactly
+# as it did before — same keyless principle as NASS_API_KEY / FAS_API_KEY.
+STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "").strip() or None
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip() or None
+STRIPE_PRICE_MONTHLY = os.environ.get("STRIPE_PRICE_MONTHLY", "").strip() or None
+STRIPE_PRICE_ANNUAL = os.environ.get("STRIPE_PRICE_ANNUAL", "").strip() or None
+
+_STRIPE_VARS = {
+    "STRIPE_SECRET_KEY": STRIPE_SECRET_KEY, "STRIPE_WEBHOOK_SECRET": STRIPE_WEBHOOK_SECRET,
+    "STRIPE_PRICE_MONTHLY": STRIPE_PRICE_MONTHLY, "STRIPE_PRICE_ANNUAL": STRIPE_PRICE_ANNUAL,
+}
+STRIPE_CONFIGURED = all(_STRIPE_VARS.values())
+if not STRIPE_CONFIGURED and any(_STRIPE_VARS.values()):
+    # Partial config is a deployment mistake, not a mode — say so loudly and
+    # treat it as unset rather than letting checkout fail mid-purchase.
+    STARTUP_NOTES.append(
+        "Stripe is only partially configured (missing: "
+        + ", ".join(n for n, v in _STRIPE_VARS.items() if not v)
+        + ") — billing stays OFF and the app runs trial-only"
+    )
+
 # Public label for the whole feed, surfaced at /api/health and in the UI badge.
 FEED_MODE = "delayed-unofficial"

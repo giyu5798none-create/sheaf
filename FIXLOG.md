@@ -3,6 +3,144 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-26 · F4 — Stripe billing (replacing the honest no-card trial)
+
+Sheaf can take a payment. Stripe-hosted Checkout at **$49/mo or $470/yr**, a
+billing portal for cancellation and card changes, and a signature-verified
+webhook. No card data touches this codebase — both buttons are full-page
+redirects to Stripe, which is also the only thing C3's CSP would allow.
+
+The no-card 14-day trial (A2) stays exactly where it was. The two paths answer
+different questions ("let me try it" / "I'll pay"), and a trial that is visibly
+running out now has a Buy button beside it instead of a dead end.
+
+### Billing state is resolved, never stored — the one real deviation
+
+The prompt has the webhook become "the ONLY writer of `users.tier`". It writes
+no tier at all. Instead it records `stripe_customer_id`, `subscription_status`
+and `subscription_current_period_end`, and `_effective_tier` resolves them at
+READ time: **org seat → live subscription → trial → users.tier**.
+
+That ordering is deliberate: a customer who pays mid-trial must not have their
+access decided by the trial clock about to expire. And resolving rather than
+storing means a lost, retried or out-of-order webhook cannot strand an account
+in the wrong plan. Access requires a live status AND a period end in the future,
+so a *missing* cancel event fails closed — access simply ends when the paid
+period does. `users.tier` remains what it was: the individual-trial flag,
+written only by `/upgrade` and `/downgrade`.
+
+`past_due` keeps access on purpose. The card failed, Stripe is still retrying,
+and the period is already paid for; cutting access mid-period over a retryable
+decline is taking money for time you then refuse to serve.
+
+### Other deviations, all deliberate
+
+- **Success URL is `/?checkout=success#/upgrade`, not `#/upgrade?checkout=...`.**
+  A fragment never reaches the server, and the SPA's own `parseHash` strips a
+  hash query — the prompt's form would have been read by nothing.
+- **`customer.subscription.created` is handled too** (the prompt lists only
+  updated/deleted), and checkout stamps `sheaf_user_id` into subscription
+  metadata as well as `client_reference_id`. Delivery order isn't guaranteed, so
+  every subscription event can identify its own account without depending on a
+  local write having happened first.
+- **Stripe API failures return 502, not 500.** A bad key or a Stripe outage is
+  an honest "billing is temporarily unavailable", and the detail stays generic —
+  Stripe's messages name price ids and keys, which belong in the log.
+- **The paywall dialog stays the trial surface.** Paying is a full-page redirect;
+  putting that behind a modal a stray click can dismiss mid-purchase is worse
+  than linking to #/upgrade, which owns every priced state.
+
+### Keyless is a supported mode
+
+With any of the four env vars missing, billing is off: every route 503s,
+`/api/meta` reports `billingConfigured: false`, the upgrade page shows the
+trial-only view, and nothing else changes. Partial configuration is treated as
+unset and logs a startup warning — a half-wired billing surface fails after the
+customer has committed, which is the worst possible moment.
+
+The launch-lock coupon is dashboard configuration, not code:
+`allow_promotion_codes=True` means any coupon Stripe knows about works with no
+deploy.
+
+### Two bugs found while verifying, both pre-existing shapes
+
+1. **Every cold boot renders the landing route twice** — `bootAuth` restores the
+   session synchronously, `main.js` navigates, then the async `/me` revalidation
+   announces `gf:auth` and navigates again. The first render consumed
+   `?checkout=` from the URL, so the second painted without it: the "cancelled"
+   notice vanished, and a customer returning from a *successful* payment had the
+   "confirming…" panel and its polling replaced by a Go Pro button — precisely
+   the never-leave-a-paid-user-guessing case this flow exists to prevent. The
+   result now survives re-entry and is dropped only when the visitor actually
+   leaves #/upgrade.
+2. **"Pro via a Desk org" was inferred from tier shape alone** (`effective pro`
+   over a `free` base). A paid subscriber has exactly that shape now, so every
+   paying customer was told their Pro came from an organization they are not in.
+   The label requires an actual org again.
+
+### Verified
+
+`pytest` 159 green (29 new; mutation-probed — removing signature verification,
+the period-end check, idempotency, the tier precedence, promo codes, or customer
+reuse each fails the suite). Frontend lint clean.
+
+No Stripe keys were needed for any of it. Signatures are real HMAC-SHA256, so a
+hand-signed webhook walk against a live backend + real SQLite proved the whole
+path: 25/25 — unsigned 400, wrong-secret 400, signed → pro + gated data opens,
+`users.tier` untouched, replay acknowledged as duplicate without re-applying,
+one `billing_events` row, deletion ends access, and 502 (not 500) when Stripe
+rejects a bad key. The migration was dry-run against a copy of the real
+database: three existing accounts preserved.
+
+Browser: checkout buttons at both prices, full click lifecycle (both disable,
+"Opening checkout…", restore with an honest message on failure, no navigation),
+`?checkout=success` holds a confirming panel and resolves itself the moment a
+real webhook lands, `?checkout=cancelled` states nothing was charged, paid
+account reads "Pro is active — paid plan · Renews 25 August 2026" with Manage
+billing and no Cancel-trial anywhere, keyless build offers trial only, offline
+bundle (53 modules) boots clean and never offers a purchase it cannot make.
+375px clean, zero console errors across a six-route walk.
+
+**Not verified, and it cannot be here:** a real card through Stripe's own
+checkout page, a real webhook delivered by Stripe, and the portal's own UI —
+all need test-mode keys. The `stripe listen` command and the events to subscribe
+to are in `backend/README.md`; nothing in the flow is waiting on code.
+
+### The VERIFY block, run literally
+
+Legs 1 and 2 name Stripe's hosted checkout page, card 4242, the portal UI and
+`stripe trigger` — all of which need a Stripe account that does not exist yet.
+Everything downstream of Stripe's own infrastructure was run instead, with
+genuine HMAC-signed deliveries of the exact events those actions produce:
+
+- **Leg 1** — subscription event → `/api/auth/me` shows pro **with period end** →
+  `/api/cot` 200. 5/5.
+- **Leg 2** — `customer.subscription.deleted` → tier falls back to free → gated
+  data closes again (403). Also the route the prompt doesn't name: period-end
+  expiry alone falls back, with no cancel event at all. 4/4.
+- **Leg 3** — unsigned webhook POST → **400**, nothing changed, no
+  `billing_events` row written. 3/3.
+- **Leg 4** — keyless env: upgrade page trial-only, and "everything else intact"
+  checked as all **11 routes** rendering with zero console errors.
+- **Leg 5** — `pytest` webhook idempotency (2) and tier-resolution precedence
+  (3), all green. The "no network in tests" clause was proven rather than
+  assumed: deleting a mock makes the suite's `getaddrinfo` tripwire fail the
+  test instead of letting it reach Stripe.
+
+One stale premise in the block, same family as F3's: **`/api/cot` 200 no longer
+proves Pro.** Since F3 the bare endpoint returns 200 to free accounts too,
+holding only their pinned root. It is asserted anyway (it should be 200), with
+`/api/cot/ZW` — an unpinned root — added as the assertion that actually
+distinguishes the tiers.
+
+**Fixed in passing (pre-existing, D1):** running any subset of the suite that
+contains only pure unit tests — `pytest -k precedence`, or
+`pytest tests/test_config_naming.py`, which errored 7 times — turned passing
+tests into teardown ERRORs. The autouse throttle-hygiene fixture deletes from
+`login_attempts`, but the schema is only created when the `client` fixture runs
+the lifespan. `clear_scopes` now treats a missing table as nothing to clean.
+This is exactly the subset run the VERIFY block asks for.
+
 ## 2026-07-25 · F3 — Free-tier re-gate: the pinned grain
 
 The free tier gave away the differentiated feature — the whole 8-grain Radar —

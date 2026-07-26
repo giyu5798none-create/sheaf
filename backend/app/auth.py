@@ -238,6 +238,8 @@ def _account_state(conn, user_id):
     return conn.execute(
         "SELECT u.id, u.email, u.tier, u.created_at, "
         "u.display_name, u.trial_started_at, u.trial_ends_at, "
+        "u.stripe_customer_id, u.subscription_status, "
+        "u.subscription_current_period_end, "
         "om.org_id, om.role AS org_role, o.name AS org_name, "
         "o.plan AS org_plan, o.seat_limit AS org_seat_limit "
         "FROM users u "
@@ -293,19 +295,82 @@ def _user_for_token(conn, token):
     return row
 
 
+# Subscription states that carry Pro while the paid period is still running.
+# past_due is deliberately included: the card failed but Stripe is still
+# retrying, and the period the customer already paid for has not ended — cutting
+# access mid-period over a retryable decline would be taking money for time it
+# then refuses to serve. Stripe moves the subscription to canceled/unpaid when
+# retries are exhausted, and the period-end check below is the backstop either
+# way. `trialing` is Stripe's own card-on-file trial, distinct from the A2
+# no-card trial tracked in trial_ends_at.
+_LIVE_SUB_STATUS = ("active", "trialing", "past_due")
+
+
+def _subscription_pro(row, now_s=None):
+    """True while a paid subscription still entitles this row to Pro.
+
+    Both halves are required: a live-looking status AND a period end still in
+    the future. That makes a lost `customer.subscription.deleted` webhook fail
+    CLOSED — access lapses on its own at the period end rather than persisting
+    forever on a stale 'active'.
+
+    This reads correctly against how cancellation actually arrives. A customer
+    cancelling in the portal gets `cancel_at_period_end`: the subscription stays
+    `active` and this keeps returning True for the rest of the period they paid
+    for, with `deleted` (status `canceled`) landing only once that period is
+    over. An immediate cancellation sends `deleted` straight away, and access
+    ends with it — which is the right answer, since that is the path that
+    refunds or voids the remaining time.
+
+    Rows predating F4, and every account that never checked out, hold NULLs here
+    and fall straight through."""
+    end = row["subscription_current_period_end"]
+    if not end:
+        return False
+    if row["subscription_status"] not in _LIVE_SUB_STATUS:
+        return False
+    return end > (now_s or _now().isoformat(timespec="seconds"))
+
+
 def _effective_tier(row):
-    """Org plan overrides the individual tier: desk/enterprise ⇒ 'pro', else the
-    user's own users.tier — DOWNGRADED to 'free' once an individual trial has
-    expired (tier stays 'pro' in the row; expiry is resolved here, never stored,
-    so there's no cron to forget). Org-derived pro is checked first and is
-    untouched by trial expiry. Accepts any row/dict carrying org_plan + tier +
-    trial_ends_at — importable by orgs.py and alerts.py."""
+    """Org plan overrides the individual tier: desk/enterprise ⇒ 'pro', else a
+    live paid subscription ⇒ 'pro', else the user's own users.tier — DOWNGRADED
+    to 'free' once an individual trial has expired (tier stays 'pro' in the row;
+    expiry is resolved here, never stored, so there's no cron to forget).
+
+    Order is precedence: org-derived pro first (a desk seat is not the member's
+    to lose), then the subscription, then trial state. The subscription sits
+    ABOVE the trial deliberately — a customer who pays mid-trial must not have
+    their access resolved by the trial clock that is about to run out. When a
+    subscription lapses, resolution falls through to exactly the pre-F4 trial
+    rules, so a paid account that cancels lands wherever its trial left it
+    rather than in a special post-billing state.
+
+    NOTE the webhook never writes users.tier (see api/billing.py) — billing
+    state is the three subscription_* columns, resolved here at read time.
+    Accepts any row/dict carrying org_plan + tier + trial_ends_at +
+    subscription_status + subscription_current_period_end — importable by
+    orgs.py and alerts.py."""
     if row["org_plan"] in ("desk", "enterprise"):
+        return "pro"
+    if _subscription_pro(row):
         return "pro"
     if (row["tier"] == "pro" and row["trial_ends_at"]
             and row["trial_ends_at"] < _now().isoformat(timespec="seconds")):
         return "free"
     return row["tier"]
+
+
+def _sub_out(row):
+    """Compact subscription block for /me + login state; None when the account
+    has never subscribed. Read by the frontend to show plan status and decide
+    whether to offer the billing portal — never to decide access (the server
+    resolves that in _effective_tier)."""
+    if not row["subscription_status"]:
+        return None
+    return {"status": row["subscription_status"],
+            "currentPeriodEnd": row["subscription_current_period_end"],
+            "pro": _subscription_pro(row)}
 
 
 def _org_out(row):
@@ -410,9 +475,11 @@ def signup(creds: Credentials, request: Request, user_agent: str = Header(defaul
                      _mask_email(email), _client_ip(request))
             raise HTTPException(400, "unable to create an account with these details")
         token = _new_session(conn, cur.lastrowid, user_agent)
-    # A brand-new account is never in an org: org null, effectiveTier free.
+    # A brand-new account is never in an org and has never checked out: org
+    # null, effectiveTier free, no subscription.
     return {"token": token, "user": {"email": email, "tier": "free", "displayName": None,
-                                     "effectiveTier": "free", "org": None, "trialEndsAt": None}}
+                                     "effectiveTier": "free", "org": None, "trialEndsAt": None,
+                                     "subscription": None}}
 
 
 @router.post("/login")
@@ -457,7 +524,8 @@ def login(creds: Credentials, request: Request, user_agent: str = Header(default
     return {"token": token, "user": {"email": email, "tier": acct["tier"],
                                      "displayName": acct["display_name"],
                                      "effectiveTier": _effective_tier(acct), "org": _org_out(acct),
-                                     "trialEndsAt": acct["trial_ends_at"]}}
+                                     "trialEndsAt": acct["trial_ends_at"],
+                                     "subscription": _sub_out(acct)}}
 
 
 @router.get("/me")
@@ -468,7 +536,7 @@ def me(authorization: str = Header(default=None)):
         return {"email": row["email"], "tier": row["tier"],
                 "effectiveTier": _effective_tier(row), "createdAt": row["created_at"],
                 "displayName": row["display_name"], "org": _org_out(row),
-                "trialEndsAt": row["trial_ends_at"]}
+                "trialEndsAt": row["trial_ends_at"], "subscription": _sub_out(row)}
 
 
 @router.post("/logout")
@@ -480,14 +548,18 @@ def logout(authorization: str = Header(default=None)):
     return {"ok": True}
 
 
-# TODO(STRIPE — prompt F4): this endpoint is the seam where checkout replaces
-# the no-card trial. Intended flow: POST /api/billing/checkout creates a Stripe
-# Checkout Session (mode=subscription, 14-day trial_period_days) and returns its
-# URL; the frontend redirects there instead of calling /upgrade. A webhook
-# (checkout.session.completed / customer.subscription.updated|deleted) becomes
-# the ONLY writer of users.tier, and _effective_tier() then reads subscription
-# state instead of trial_ends_at. Until then: one no-card 14-day trial per
-# account, enforced server-side below.
+# F4 landed alongside this, NOT on top of it: checkout lives in api/billing.py
+# and this endpoint stays exactly what it was — the no-card path. The two
+# coexist because they answer different questions ("let me try it" vs "I'll
+# pay"), and _effective_tier resolves a live subscription ahead of trial state
+# so paying mid-trial upgrades cleanly.
+#
+# One deliberate departure from the F4 sketch that stood here: the webhook does
+# NOT write users.tier. Billing state lives in the subscription_* columns and is
+# resolved at read time, so there is no stored tier to go stale when a webhook
+# is lost, retried out of order, or replayed — the same discipline A2 already
+# used for trial expiry. users.tier remains the individual-trial flag, written
+# only by this endpoint and /downgrade.
 @router.post("/upgrade")
 def upgrade(authorization: str = Header(default=None)):
     """Start the free Pro trial: tier='pro' for _TRIAL_DAYS, one per account —

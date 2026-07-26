@@ -13,9 +13,11 @@
 //                              house modal pattern from authmodal.js / gate.js.
 //
 // Honest by construction: the trial is auth.upgrade() (14 days, one per account,
-// 409 once spent — the dialog shows a disabled "trial used" state), pricing copy
-// names the $29/mo plan AND says billing isn't wired up, and nothing here
-// fabricates a payment. Pure DOM — the file:// bundle still works.
+// 409 once spent — the dialog shows a disabled "trial used" state) and nothing
+// here fabricates a payment. This dialog stays the TRIAL surface even after F4
+// wired real checkout: paying is a full-page redirect to Stripe, which belongs
+// on #/upgrade (linked below), not inside a modal a click could dismiss
+// mid-purchase. Pure DOM — the file:// bundle still works.
 // Named single-line imports/exports only — the share bundler requires it.
 
 import { isLoggedIn, tier, upgrade, trialUsed } from "./auth.js";
@@ -130,7 +132,9 @@ const LOCK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const feat = (key) => PRO_FEATURES[key] || GENERIC;
 const iconFor = (key) => FEATURE_ICON[key] || LOCK_ICON;
 
-const PRICE_LINE = "Pro — $29/mo · 14-day free trial, no card";
+// The trial IS the no-card path, so this line stays true whether or not this
+// deployment can take a payment; #/upgrade owns the priced checkout states.
+const PRICE_LINE = "Pro — $49/mo · 14-day free trial, no card";
 
 // Read ?feature=<key> off the current hash (e.g. #/upgrade?feature=charts).
 // Only returns a KNOWN feature key; unknown / absent → null so callers fall
@@ -241,10 +245,10 @@ export function openUpgradeDialog(featureKey) {
       </ul>
       <p class="pw-price">${esc(PRICE_LINE)}</p>
       ${trialUsed()
-        ? `<p class="pw-fine">This account's one free 14-day trial has been used. Billing isn't wired up yet,
-           so Pro can't be purchased today — paid checkout is on the roadmap. Nothing is charged in the meantime.</p>`
-        : `<p class="pw-fine">Billing isn't wired up yet — the trial starts instantly and runs 14 days, one per
-           account. No card, no charge.</p>`}
+        ? `<p class="pw-fine">This account's one free 14-day trial has been used —
+           <a href="#/upgrade">see plans and pricing</a>. Nothing is charged in the meantime.</p>`
+        : `<p class="pw-fine">The trial starts instantly and runs 14 days, one per account. No card, no charge —
+           <a href="#/upgrade">see plans</a> when you're ready to subscribe.</p>`}
       <p class="pw-err" role="alert" hidden></p>
       <div class="pw-actions">
         <button type="button" class="btn-gold pw-primary"${trialUsed() ? " disabled" : ""}>${trialUsed() ? "Free trial already used" : "Start free Pro trial"}</button>
