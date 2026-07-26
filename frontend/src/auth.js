@@ -188,9 +188,13 @@ export async function logout() {
   }
 }
 
-// TODO(STRIPE — prompt F4): this call is what checkout replaces. The button
-// will redirect to a Stripe Checkout Session instead; the webhook flips the
-// tier server-side and /me delivers it. See the block on backend upgrade().
+// Start the no-card 14-day Pro trial (A2), one per account — 409 once spent.
+// F4's checkout landed beside this, not on top of it: paying is
+// startCheckout() below, a full-page redirect with every priced state owned
+// by #/upgrade, and the two coexist because they answer different questions
+// ("let me try it" vs "I'll pay"). No webhook writes a tier anywhere — the
+// server resolves access at read time and /me delivers it (see the block on
+// backend upgrade()).
 export async function upgrade() {
   if (state.demo || offline()) {
     // Labeled sandbox — demo sessions and the backend-less file:// bundle
