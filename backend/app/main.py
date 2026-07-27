@@ -36,6 +36,7 @@ from .api.watchlists import router as watchlists_router
 from .auth import router as auth_router
 from .calendar_seed import CALENDAR_SEED
 from .scheduler import start_scheduler, shutdown_scheduler
+from .transport import hsts_middleware
 
 
 log = logging.getLogger("sheaf.main")
@@ -87,6 +88,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
+# Registered after CORS, so it wraps it: preflight responses (which
+# CORSMiddleware answers itself, without calling the app) carry HSTS too.
+# config validated CORS_ORIGINS at import — a malformed origin list, or one
+# mixing schemes, has already stopped the process by the time we get here.
+app.middleware("http")(hsts_middleware)
 app.include_router(router)
 app.include_router(auth_router)
 app.include_router(alerts_router)

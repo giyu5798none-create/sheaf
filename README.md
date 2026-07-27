@@ -60,6 +60,16 @@ state. With no backend at all, the frontend degrades to labeled simulated data.
 Setup detail, the real-vs-simulated matrix, and verification commands live in
 [backend/README.md](backend/README.md).
 
+## Deploy it
+
+Not deployed anywhere yet. [docs/deploy.md](docs/deploy.md) is the runbook:
+target architecture (one reverse proxy serving the static app and proxying
+`/api`), a Caddy config carrying the security headers verbatim, the full
+environment table, backups, updates, and a go-live checklist keyed to the
+review's findings. `python3 tools/smoke.py <base-url>` is the post-deploy
+check — it verifies the app is served, the headers survived the proxy, and
+the paywall refuses an anonymous caller.
+
 ## Checks (the pre-commit gate)
 
 Two commands are the gate before any commit — both run offline, no Node needed:
@@ -91,6 +101,7 @@ pre-existing foreign hook).
 sheaf/
 ├── docs/
 │   ├── data-sources.md      # Every feed: access, cost, latency, licensing
+│   ├── deploy.md            # localhost → URL: Caddy, env, backups, go-live checklist
 │   └── design.md            # Theme tokens, palette validation, conventions
 ├── frontend/                # No-build vanilla JS app (ES modules)
 │   ├── index.html
@@ -98,7 +109,10 @@ sheaf/
 │   ├── styles/              # tokens.css, app.css (single chrome theme)
 │   └── src/                 # data.js fixtures + live adapter, pages/, radar.js, components
 ├── backend/                 # FastAPI + SQLite ingest/serve — see backend/README.md
-└── tools/build_share.py     # single-file share build (offline sim, or --snapshot for real data)
+└── tools/
+    ├── build_share.py       # single-file share build (offline sim, or --snapshot for real data)
+    ├── check_frontend.py    # frontend guardrails (pre-commit gate)
+    └── smoke.py             # post-deploy sanity check against a live URL
 ```
 
 ## Data honesty (house rule)

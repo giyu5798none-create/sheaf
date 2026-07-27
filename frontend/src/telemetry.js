@@ -26,8 +26,8 @@
 // Named single-line imports/exports only — the share bundler requires it.
 import { authToken, isLoggedIn, demoContext } from "./auth.js";
 import { getErrorSummary } from "./errwatch.js";
+import { API } from "./config.js";
 
-const API = window.SHEAF_API || window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const FLUSH_MS = 30_000;
 const MAX_QUEUE = 100;  // hard bound; past this, new events are dropped
 const BATCH = 25;       // the server's per-request cap

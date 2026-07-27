@@ -15,10 +15,8 @@
 // Named imports/exports only — the share bundler requires it.
 
 import { migrateKey } from "./storage.js";
+import { API } from "./config.js";
 
-// window.GRAINFLOW_API is the pre-rebrand spelling — deprecated fallback,
-// REMOVE AFTER 2026-10-23 (see storage.js).
-const API = window.SHEAF_API || window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const KEY = migrateKey(localStorage, "session");
 const TIMEOUT_MS = 2500;
 

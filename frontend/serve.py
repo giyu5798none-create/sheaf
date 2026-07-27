@@ -24,16 +24,30 @@ Policy notes — the minimum the audited app needs, no more:
   inline-URI icons.
 - connect-src is 'self' plus the backend origin(s): set SHEAF_API in the
   environment (same convention the app reads as window.SHEAF_API) so a
-  deployed copy points at its real API without editing code. NOTE: the page
-  side of that pair must set window.SHEAF_API from a small self-hosted
-  .js file loaded before src/main.js — an inline <script> is (deliberately)
-  blocked by this CSP.
+  deployed copy points at its real API without editing code.
+
+Telling the PAGE where the API is (G3)
+--------------------------------------
+index.html carries `<meta name="sheaf-api" content="">` — empty meaning "same
+origin as this page", which is how the documented deployment runs (one proxy
+serving the static files and proxying /api). That default is wrong for dev,
+where the frontend is on 4173 and the backend on 8000, so this server fills
+the tag in as it serves index.html, from the SAME api_origins() value that
+feeds connect-src above. One source, so the dev server can never point the
+page at an origin its own CSP forbids.
+
+The tag exists because an inline <script> setting a global is blocked by the
+CSP above; a <meta> is not a script, costs no extra request, and is readable
+before any module runs. src/config.js reads it.
 
 ANY future deploy that serves the frontend some other way (nginx, Caddy, a
 PaaS) must replicate these headers — they are part of the app's security
-model, not a quirk of this dev server. See also backend/README.md.
+model, not a quirk of this dev server. docs/deploy.md ports them into a Caddy
+config verbatim; see also backend/README.md.
 """
+import io
 import os
+import re
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -41,6 +55,7 @@ from urllib.parse import urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
+INDEX = os.path.join(ROOT, "index.html")
 
 
 def api_origins():
@@ -78,12 +93,49 @@ SECURITY_HEADERS = (
 )
 
 
+META_RE = re.compile(r'(<meta\s+name="sheaf-api"\s+content=")([^"]*)(")')
+
+
+def index_html(host_header=""):
+    """index.html with the API-origin meta tag filled in for local dev.
+
+    Prefers the api_origins() entry whose hostname matches however the browser
+    reached us, so opening the app as localhost:4173 talks to localhost:8000
+    and 127.0.0.1:4173 talks to 127.0.0.1:8000. They are different origins to
+    a browser, and matching them keeps dev off whichever spelling the backend
+    happened to leave out of SHEAF_CORS.
+    """
+    origins = api_origins()
+    host = urlsplit("//" + host_header).hostname if host_header else None
+    api = next((o for o in origins if urlsplit(o).hostname == host), origins[0])
+    with open(INDEX, encoding="utf-8") as fh:
+        html = fh.read()
+    if META_RE.search(html):
+        html = META_RE.sub(lambda m: m.group(1) + api + m.group(3), html, count=1)
+    else:
+        # The tag is how a deployment configures this; if someone removed it,
+        # say so rather than silently serving a page that calls its own origin.
+        print(f"WARNING: no <meta name=\"sheaf-api\"> in {INDEX} — the app will "
+              f"assume the API is same-origin, not {api}", file=sys.stderr)
+    return html.encode("utf-8")
+
+
 class Handler(SimpleHTTPRequestHandler):
     extensions_map = {
         **SimpleHTTPRequestHandler.extensions_map,
         ".js": "text/javascript",
         ".mjs": "text/javascript",
     }
+
+    def send_head(self):
+        if urlsplit(self.path).path in ("/", "/index.html"):
+            body = index_html(self.headers.get("Host", ""))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return io.BytesIO(body)
+        return super().send_head()
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")

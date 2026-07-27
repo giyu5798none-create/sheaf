@@ -15,10 +15,8 @@
 import { bySymbol, regions, liveSymbols, replaceDaily, dataMode, microTicksOn, news, repairQuote } from "./data.js";
 import { marketMode } from "./store.js";
 import { authToken } from "./auth.js";
+import { API } from "./config.js";
 
-// window.GRAINFLOW_API is the pre-rebrand spelling — deprecated fallback,
-// REMOVE AFTER 2026-10-23 (see storage.js).
-const API = window.SHEAF_API || window.GRAINFLOW_API || "http://127.0.0.1:8000";
 const QUOTE_POLL_MS = 60_000;
 const REGION_POLL_MS = 30 * 60_000;
 const NEWS_POLL_MS = 10 * 60_000;

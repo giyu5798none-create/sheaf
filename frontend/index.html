@@ -3,6 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- API origin. Empty = same origin as this page, which is what the reverse
+       proxy in docs/deploy.md serves (static here, /api proxied to uvicorn).
+       Set it only when the API is on a DIFFERENT origin, e.g.
+       content="https://api.sheaf.example" — and add that origin to the
+       backend's SHEAF_CORS and to connect-src in the proxy's CSP.
+       The dev server (serve.py) fills this in with the local backend. -->
+  <meta name="sheaf-api" content="" />
   <title>Sheaf — Grain Markets</title>
   <meta name="description" content="Grain markets terminal — live-tracked futures, weather, crop condition and news in one desk." />
   <meta name="theme-color" content="#050505" />

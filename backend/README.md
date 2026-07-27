@@ -25,6 +25,10 @@ for this machine's constraints (system Python 3.9, no Node/Homebrew/Postgres).
 Everything is labelled in the UI (topbar badge + panel notes). Nothing fake is
 presented as real.
 
+Deploying this to a real URL — reverse proxy, environment, backups, go-live
+checklist — is [../docs/deploy.md](../docs/deploy.md). What follows is the
+local setup.
+
 ## Setup
 
 Python 3.9+ only. Uses a venv (never the system site-packages).

@@ -3,6 +3,166 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-27 · G3 — deploy-readiness: one origin surface, HTTPS, and a runbook
+
+Sheaf is still not deployed. What changed is that deploying it is now a
+decision rather than a project: `docs/deploy.md` is the runbook, `tools/smoke.py`
+is the post-deploy check, and the two things that would have failed silently on
+a real host — origins and HTTPS — now fail loudly or not at all.
+
+**The API origin had three homes.** `auth.js`, `live.js` and `telemetry.js` each
+carried their own `window.SHEAF_API || window.GRAINFLOW_API ||
+"http://127.0.0.1:8000"`. New `frontend/src/config.js` resolves it once, in this
+order: the `window` global (test rigs still repoint a copy of the frontend with
+it), then `<meta name="sheaf-api">` in index.html, then **same origin**.
+
+Same-origin is the default because that is what the documented deployment *is* —
+one reverse proxy serving the static app and proxying `/api` — so a deployment
+that configures nothing behaves correctly. The old default did the opposite: a
+deployer who forgot would ship a page telling every visitor's browser to call
+its own `127.0.0.1:8000`.
+
+A `<meta>` tag rather than the `config.js`-the-deployer-edits the prompt offered
+as the alternative, because C3's CSP is `script-src 'self'` with no inline
+scripts: setting a global needs a *separate committed .js file*, an extra
+request that 404s the day someone forgets to deploy it, to carry one string.
+`serve.py`'s own C3 comment had flagged that awkwardness as a known wart. A meta
+tag is not a script — CSP ignores it, it costs no request, and it is readable
+before any module runs. The dev server now fills the tag in as it serves
+index.html, from the **same** `api_origins()` value that feeds its CSP
+`connect-src`, so it cannot point the page at an origin its own policy forbids.
+It also matches the loopback spelling you browsed with, since `localhost:4173`
+and `127.0.0.1:4173` are different origins to a browser.
+
+**`ALLOWED_ORIGINS` already existed, as `SHEAF_CORS`** (E3 renamed it from
+`GRAINFLOW_CORS`), already pinned, already never `*`. Renaming it a third time
+mid-way through E3's deprecation window would have bought a new shim and no
+safety, and the `SHEAF_` prefix is deliberate — a bare `ALLOWED_ORIGINS` collides
+with whatever else shares the host's environment. So the name stayed and the
+*missing* half got built: `config._parse_origins()` validates at import and
+raises `ConfigError`, which stops the process.
+
+The rule that matters most is the least obvious. Starlette compares the browser's
+`Origin` header to the configured list **by exact string**, and browsers send a
+bare `scheme://host[:port]`. So `https://sheaf.example/` — one trailing slash —
+matches nothing, and the symptom is every cross-origin request in production
+being refused with nothing logged anywhere. That is now a boot error whose
+message names the fix. Also refused: `*`, a missing or non-http scheme, a
+missing host, an empty list, and **a list mixing http with https** (that is dev
+config left in a deployment, or the reverse, and half of it cannot work). Hosts
+are lowercased and duplicates collapsed, each with a startup note.
+
+**HSTS, in `app/transport.py`.** The app never terminates TLS, so
+`request.url.scheme` is `http` on every request behind Caddy forever, and the
+only evidence the *browser's* connection was secure is `X-Forwarded-Proto` —
+which is forgeable by anyone who can reach uvicorn directly. It is therefore read
+only under `TRUST_PROXY`, the same flag and the same reasoning as C6's
+`_client_ip`. Getting this wrong in the permissive direction is not a small
+mistake: a forged header would let an attacker pin a year of HTTPS-only onto the
+domain. Never emitted over plain http either — one stray HSTS header from
+`http://localhost:8000` pins *every* localhost project in that browser profile.
+The middleware is registered outside CORS, so preflight responses carry it too.
+
+**One tripwire found while writing the env table:** `SHEAF_APP_ORIGIN` — where
+Stripe returns a paying customer — defaults to the first `SHEAF_CORS` origin. On
+a same-origin deployment nobody had to think about CORS for, that default is
+still `http://localhost:4173`, so a real payment would have ended on a page on
+the customer's own machine. Now a startup warning when Stripe is configured and
+that origin is loopback; not fatal, because testing billing against
+`stripe listen` locally is legitimate.
+
+`docs/deploy.md` carries the architecture, a Caddy config with C3's headers
+ported verbatim, a systemd unit, the full environment table, the `sqlite3
+.backup` cron (a `cp` of a WAL database opens fine and is missing rows), the
+update procedure, a go-live checklist keyed to prompt IDs, and DEBT-3's SQLite
+exit ramp. **The Caddy block has not been run** — there is no Caddy and no
+package manager on this machine — so it is written from the documentation and
+marked as such; `caddy validate` before `caddy run`.
+
+One line in it is load-bearing and easy to miss: `header_up X-Forwarded-For
+{remote_host}`. Caddy *appends* to a client-supplied `X-Forwarded-For` by
+default, and `_client_ip` takes the FIRST hop — so without the overwrite,
+`TRUST_PROXY=1` would let anyone choose their own login-throttle bucket or fill
+someone else's. The two settings are only safe together.
+
+`tools/smoke.py` (stdlib) checks the app shell is served, that C3's headers
+survived the proxy, `/api/health`, that `/api/quotes` carries real prices, that
+`/api/cot` **refuses an anonymous caller**, and that CORS is pinned. It sends no
+credentials and writes nothing, so it is safe against production; `WARN` (a
+stale upstream) never fails the run.
+
+**Verified.** Tests 198 → 234, and all six mechanisms mutation-probed — the
+first probe pass caught an under-specified test of my own: with the wildcard
+branch deleted, `*` was still refused by the scheme rule, so the test passed
+while the operator would have gotten "must start with http://" for a value whose
+real answer is "list your origins"; it now asserts the wildcard branch's own
+wording. Origin validation is proven end-to-end by booting a real interpreter
+with a bad `SHEAF_CORS` and asserting a non-zero exit, with a valid-value control
+run so the failures are the validation talking and not a broken harness.
+
+The cross-origin leg ran for real: a copy of `frontend/` with the meta tag set,
+served by `python3 -m http.server` on **:4185** (the prompt's sanctioned Caddy
+stand-in), against a second backend on **:8010** whose `SHEAF_CORS` named only
+:4185. Signup, quotes, and Radar all worked — 8 postures, real COT/PSD/curve
+data, the F3 lock on an unpinned root — with **every** API request going to
+:8010 and none to :8000, which is the proof that no hardcoded origin remains.
+Zero console errors throughout. HSTS was exercised against live servers in all
+four states (forged header ignored, honored under `TRUST_PROXY`, absent on
+plain http, present on a 401). `smoke.py` exits 0 against the dev pair and
+**1 against the bare stand-in**, correctly reporting the missing C3 headers —
+the check has teeth. Share bundle rebuilt (55 modules, 743 KB, 0 leaked
+imports) and executed clean. Throwaway account deleted; the 3 real accounts
+untouched.
+
+Two behaviour changes worth stating plainly: a share bundle *served over http*
+now calls its own origin instead of `127.0.0.1:8000`, so it no longer silently
+reads whatever backend a developer has running; and the double-clicked `file://`
+bundle is unchanged, since its zero-fetch guards never consulted the API base.
+
+**VERIFY block, re-run literally.** No Caddy on this machine and no package
+manager to get one, so `python3 -m http.server` stood in, as the block allows.
+
+*Leg 1 — smoke.py on the dev pair.* `tools/smoke.py http://127.0.0.1:4173
+--api http://127.0.0.1:8000` → 8 passed, 0 failed, exit 0 (one WARN: gdelt /
+open-meteo / psd upstreams not fully ok, which is the weekend, not the deploy).
+
+*Leg 2 — cross-origin, no hidden origins.* A copy of `frontend/` with only the
+meta tag changed, served by `http.server` on **:4185**, against a second backend
+on **:8010** started with `SHEAF_CORS=http://127.0.0.1:4185` (the repo's spelling
+of the block's `ALLOWED_ORIGINS`). A grep of the served tree found exactly one
+`127.0.0.1:8000` — inside a config.js comment describing the history. **Auth**:
+signup, log out, and log back in, all real sessions (`demo: false`). **Quotes**:
+52 instruments, badge `MIXED · 48 LIVE / 4 SIM`. **Radar**: 8 postures, the
+pinned root at 5-of-5 factors off real COT/PSD/curve, the F3 lock on an unpinned
+root. Every API request went to `:8010`; none to `:8000`. Zero console errors.
+
+Worth recording because it nearly became a false bug report: scanning the board
+with `innerText` for "SIM" returned **0**, which looked like an E4 regression.
+It was the wrong instrument — E4's per-row markers are `<i class="sim-tag">`
+elements emitted on all 52 rows and suppressed with the `hidden` attribute on
+live ones, so the read has to be computed style. It was correct: EBM/ECO/EMA/RS
+render the tag, the 48 live rows carry `hidden`.
+
+*Leg 2b — the Caddy block itself.* Since real Caddy was unavailable, a stand-in
+parsed the `header { … }` block **out of docs/deploy.md** (not retyped) and
+served the app with those exact values: `smoke.py` → 8 passed, exit 0. Against
+the bare no-header stand-in it correctly exits **1** on the three C3 header
+checks, so that leg has teeth. This also verified a claim the runbook makes:
+serving with `connect-src 'self'` while the meta tag names a different origin
+blocked every API call (3 `connect-src` violations, 0 successful requests) and
+the app degraded honestly to `SIMULATED` — the doc now names that symptom so it
+is diagnosable.
+
+*Leg 3 — the checklist.* 24 items, all 15 required prompt IDs (A1–A3, B1–B3,
+C1–C7, D1, D2) present and bolded, code fences balanced. **This leg found a real
+defect**: the checklist asserted `pytest -q` green **(198)** — a number G3 itself
+had already moved to 234, so the runbook shipped stale about its own repo. Fixed
+by removing the count from both places it appeared: the assertion is "green on
+the commit being deployed", and a pinned number would rot again next prompt.
+
+Throwaway accounts deleted (0 residual, the 3 real accounts untouched); rig
+servers stopped, Alex's 4173/8000 pair left running.
+
 ## 2026-07-27 · G1 — one scheduler per database, enforced
 
 `uvicorn --workers 4` used to run every ingestion job four times. The
