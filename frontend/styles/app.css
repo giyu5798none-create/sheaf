@@ -154,6 +154,8 @@ button { font-family: var(--font-ui); }
   font-size: 13px;
 }
 .footer code { font-family: var(--font-num); font-size: 12px; }
+/* Ownership line sits under the provenance note, quieter than it. */
+.footer-owner { margin-top: var(--sp-3); font-size: 12px; opacity: .75; }
 
 /* Page entrance — subtle rise + fade, staggered per card */
 .view > * { animation: rise 420ms var(--ease-out) both; }
