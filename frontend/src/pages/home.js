@@ -43,7 +43,10 @@ const TIERS = [
     ],
   },
   {
-    tier: "Desk", price: "$79/seat/yr", bestFor: "For the trading team — 5+ seats, billed annually.", cta: "Talk to the desk", contact: true,
+    // Per SEAT per MONTH. It read "/yr" until 2026-07-27, which priced a
+    // 5-seat team at $395/yr against $588 for one Pro subscription — the team
+    // tier undercutting the individual tier it is a superset of.
+    tier: "Desk", price: "$79/seat/mo", bestFor: "For the trading team — 5+ seats, billed annually.", cta: "Talk to the desk", contact: true,
     benefits: [
       [true, "Everything in Pro, per seat"],
       [true, "Shared org watchlist"],

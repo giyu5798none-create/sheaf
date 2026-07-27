@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 
 import httpx
 
-from .. import base
 from ... import db
 from ...symbols import LIVE_SYMBOLS, YAHOO, QUOTE_META, snap
 

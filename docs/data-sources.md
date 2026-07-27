@@ -49,13 +49,32 @@ access to individuals; the practical route is a licensed redistributor.
 
 ### Redistributors (recommended starting points)
 
+Re-researched against live vendor pages on **2026-07-27** (the table before this
+date predated Databento's current pricing and the Euronext delayed-data
+product, and overstated Barchart's free tier).
+
 | Vendor | What you get | Cost ballpark | Notes |
 |---|---|---|---|
-| **Databento** | CME full book / OHLCV / trades, historical + live, clean API, usage-based | Pay-as-you-go; historical daily OHLCV is cheap, live requires CME license fees passed through | Best engineering experience for CME. No Euronext. |
-| **Barchart OnDemand** | CBOT + Euronext quotes, historical, grain cash bids (`getGrainBids`) | Commercial tiers, sales-quoted; free tier exists for limited personal use | One API for both exchanges + US cash markets — strongest single-vendor fit for this platform. |
-| **dxFeed** | CME + Euronext, institutional grade | Enterprise | Later stage. |
+| **Databento** | CME/CBOT/NYMEX/COMEX (`GLBX.MDP3`) — full book, OHLCV, trades, historical + live | **Self-serve.** Standard **$199/mo** (raised from $179 on 2026-06-22), Plus $1,750, Unlimited $4,500. $125 signup credits. Historical is pay-as-you-go | **The only self-serve vendor here**, and acts as *vendor of record* — it generates the venue contract itself, with instant approval for some venues/use cases, so a licence may need no sales call. **No Euronext.** |
+| **Barchart OnDemand** | CBOT **and** Euronext quotes, historical, **grain cash bids** (`getGrainBids`, `getGrainInstruments`, `getUSDAGrainPrices`) | Sales-quoted only — no online payment. A *limited* trial key comes through the contact form | The only vendor covering both exchanges, and the only source of the cash-basis wedge. Quote → contract → invoice, so start the clock early. |
+| **Euronext direct** | The 4 MATIF contracts we simulate (EBM/ECO/EMA + canola) | Contact form / Connect portal; delayed-data product exists | **Trap: delayed data is free for INTERNAL use only.** A customer-facing web app is external distribution and is chargeable. |
+| **dxFeed** | CME + Euronext, institutional grade | Sales only | `get.dxfeed.com` is a store for feeding third-party trading platforms, **not** a redistribution licence — not useful for building this. |
 | **Polygon.io / Alpaca** | No ag futures | — | Not applicable. |
-| **Yahoo/stooq scraping** | Delayed ZC=F etc. | Free | OK for development fixtures only; not licensable for a real product. |
+| **Yahoo/stooq scraping** | Delayed ZC=F etc. | Free | What we run on today. Development only; **not licensable for a real product** — this is the G2 swap. |
+
+**The definition that decides the fee.** Databento's licensing splits
+**real-time = within 10 minutes of receipt** from **delayed = at least 10
+minutes after receipt**, and calls "displaying quotes on a customer-facing web
+app" *distribution* (external + commercial). Sheaf's ~10–15 min sits on that
+boundary, so it is the first thing to pin down in writing. Two cheaper shapes
+worth pricing at the same time: most datasets are redistributable externally
+**after 24 hours**, so a T+1 tier may need no venue licence at all, and the
+$125 of signup credits is enough to build and verify a connector against real
+responses before committing to anything.
+
+**Ask every vendor this before discussing price:** *"Can I display this to my
+own paying subscribers on a web app, and what does that licence cost?"* Their
+published pricing answers "can I receive it", which is the cheap half.
 
 **Decision for the foundation:** connector interfaces are written against a canonical
 `FuturesBar` model; `barchart.py` and `databento_cme.py` are the two first-class
