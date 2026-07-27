@@ -3,6 +3,156 @@
 Running log of the review-driven fixes (prompt IDs from the July 2026 review doc).
 One prompt per session; every entry lands verified.
 
+## 2026-07-27 · G1 — one scheduler per database, enforced
+
+`uvicorn --workers 4` used to run every ingestion job four times. The
+`_scheduler` global that looked like a singleton guard is per-process, so four
+workers meant four APScheduler instances against one SQLite file — four times
+the load on upstreams that rate-limit us, and four writers contending for one
+WAL. Nothing said so at the run layer either, which is how a second backend
+started for a test rig quietly became a second ingester.
+
+Now every process tries for an exclusive `flock` on a lock file beside the DB
+(`<db path>.scheduler.lock`) as it boots. The winner schedules; the losers log
+one line and serve the API:
+
+```
+INFO:  sheaf.scheduler — scheduler already running in another process (pid 4225) — this worker serves API only
+```
+
+`app/scheduler_lock.py` is the whole mechanism, and three properties of it are
+deliberate:
+
+- **A file, not a table.** Holding a SQLite lock for a process lifetime means
+  pinning a transaction open, which blocks every other writer for as long as
+  the scheduler lives. More importantly, the kernel releases an `flock` when
+  the holder dies — `kill -9`, OOM, panic — so there is no stale owner to
+  reap. A "who owns it" row would have to be trusted after a crash left it
+  lying, and the recovery path would be a human clearing it.
+- **Keyed to the database, not the machine.** A dev backend on its own
+  `SHEAF_DB` still runs its own scheduler; only a second process on the *same*
+  DB is demoted. That is the correct boundary — the thing being protected is
+  the write side of one database, not a port or a host.
+- **Non-blocking.** A worker that loses waits for nothing. Blocking would mean
+  every API worker sitting in `flock()` for the lifetime of the winner.
+
+An API-only worker is not degraded: it reads the same tables the scheduler is
+filling, so every route answers normally and `/api/health` source ages simply
+reflect whoever is ingesting. `POST /api/refresh/{source}` still works from any
+worker — it ingests inline, and its 60s cooldown is read from `ingest_log`, so
+it is shared across processes for free.
+
+### What this does not do
+
+A running API-only worker does not promote itself when the scheduler dies —
+it only tries the lock at startup. In every supervised deployment that is
+already handled, and verified below: uvicorn respawns a killed worker and the
+replacement takes the freed lock within seconds; systemd or a container
+restart does the same. The uncovered case is "the process died and nothing
+noticed", which is a supervisor problem, and `/api/health`'s source ages are
+the signal a monitor should watch for it. Adding a polling retry would buy
+coverage only for deployments that are already broken in a more general way,
+so G3's runbook gets the health check instead of this module getting a loop.
+
+`flock` is also local, so this does not coordinate two hosts sharing a DB over
+a network mount. That is not a supported deployment (SQLite has its own
+reasons to agree).
+
+### The rest of the prompt
+
+**`GF_DISABLE_SCHEDULER=1` already existed** — D1 built it as the seam that
+keeps the test suite off the network, so task 2 was already satisfied. Two
+small changes anyway: the read moved from `os.environ` in the lifespan into
+`config.DISABLE_SCHEDULER`, where every other setting is resolved, and
+`SHEAF_DISABLE_SCHEDULER` now works as the spelling that matches the E3
+convention. `GF_DISABLE_SCHEDULER` stays a first-class alias, *not* a
+deprecated one — it predates the rename the way the frontend's `gf:` event
+prefix does, and it warns about nothing. It is documented in `.env.example`
+for the first time.
+
+**DEBT-6:** `asyncio.get_event_loop()` inside `_to_thread` → `get_running_loop()`.
+Identical behaviour (every caller is a coroutine, so a loop is always running);
+the old spelling is deprecated from a coroutine and warns on 3.12+.
+
+**DEBT-7:** `CALENDAR_SEED` moved to `app/calendar_seed.py`, a data-only module,
+and `scripts/init_db.py` now imports it from there. The running server no longer
+depends on the `scripts/` package being importable — i.e. on a cwd/sys.path
+layout it does not control. `from scripts.init_db import CALENDAR_SEED` still
+resolves for anything that used it; it just no longer runs inside the server.
+
+Premise-drift note, for once mostly in the prompt's favour: the line numbers
+had all moved (the singleton guard was at 221, not 164-195; `get_event_loop` at
+118, not 89-90; the `scripts` import was function-local inside
+`_seed_calendar_if_empty`, not at main.py:40-41), but unlike the last several
+prompts the substantive claims were all correct as written.
+
+### Verified
+
+Two real uvicorn processes against one DB, then four, then a crash:
+
+- **Second process demoted.** Process A on :8021 acquired and ran its bootstrap;
+  B on :8022 against the same DB logged exactly one skip line naming A's real
+  pid, added zero jobs (`grep -c apscheduler B.log` → 0, `httpx` → 0), and
+  served `/api/quotes`, `/api/news`, `/api/regions`, `/api/meta`, `/api/bars/ZC`
+  and `/api/radar/history` — all 200. `lsof` on the lock file showed one holder.
+- **Control.** A third process on a *different* DB copy started its own
+  scheduler, so the demotion is caused by the shared lock and not by anything
+  incidental to being second.
+- **`--workers 4`.** Four worker processes, one `Scheduler started`, three skip
+  lines, all three naming the winner. `ingest_log` gained exactly 3 rows for
+  that generation (quotes, nass, radar — one bootstrap); unguarded it would
+  have been 12. This also rules out `flock` inheritance across uvicorn's fork:
+  each worker opens the lock after forking, so they contend properly.
+- **Crash recovery.** `kill -9` on the scheduler-holding worker under
+  `--workers 2`: uvicorn respawned it, the replacement acquired the freed lock
+  and started the scheduler, and the API answered 200 throughout. No stale lock
+  needed clearing.
+- **Graceful handover.** SIGTERM to the holder released the lock (`lsof` → 0
+  holders) while the surviving worker kept serving; restarting it acquired.
+- **Tests: 185 → 198.** New `backend/tests/test_runtime_hygiene.py` covers the
+  lock with a real subprocess (an in-process second fd would pass while proving
+  the wrong thing), the "one clear line" log contract, that a stale lock *file*
+  with a dead pid blocks nothing, that the app serves fine unscheduled, and the
+  two debts as structural scans over `app/`. Mutation-probed 6/6: refusing to
+  refuse, releasing without unlocking, ignoring the lock in `start_scheduler`,
+  duplicating the calendar seed, restoring `get_event_loop`, and re-adding a
+  `scripts` import each turned the suite red, and each was reverted.
+- `scripts/init_db.py` re-seeds a fresh DB with all 6 rows, unchanged.
+
+### The VERIFY block, run literally
+
+Fresh rig, a copy of the real DB, `ingest_log` at id 598 before anything started.
+
+1. **First instance (:8021) logs scheduler start** — `Scheduler started`, pid 4549.
+2. **Second instance (:8022, same DB) logs the skip line** — one line, naming
+   pid 4549. Zero `apscheduler` lines and zero outbound `httpx` requests in its
+   log for its whole life.
+3. **Both serve `/api/health`** — 200, `mode=delayed-unofficial`, 8 sources each.
+4. **No duplicate near-simultaneous fetches.** A self-join over every row
+   written after id 598, looking for any `(source,target)` appearing twice
+   within 120 s of itself, returned nothing — across the bootstrap *and* a full
+   scheduled 5-minute quotes cycle, which the rig was left running to reach.
+   That cycle wrote exactly one row (id 602). Job executions: 3 in the first
+   instance, 0 in the second.
+5. **Kill the first → the lock releases.** `lsof` on the lock file went from
+   one holder to zero. The *file* stayed on disk with the dead pid still in it,
+   which is the intended split: the flock is the truth, the number is a label.
+   The second instance served 200 throughout.
+6. **Restart the second → it acquires.** New pid 4768, `Scheduler started`, zero
+   skip lines, lock file and `lsof` both showing 4768.
+7. **Tests green with `GF_DISABLE_SCHEDULER=1`** — 198 passed.
+
+Two things worth recording from the run. First, `pytest` cannot actually
+exercise the `SHEAF_DISABLE_SCHEDULER` alias, because `conftest.py` sets the
+`GF_` spelling in-process before `config` is imported — so a run with only the
+new name set proves nothing. The alias was verified directly instead
+(`GF_`→True, `SHEAF_`→True, neither→False) plus a real boot with only the new
+name, which logged the disable line, created no lock file, and served 200.
+Second, test tmpdirs *do* contain `.scheduler.lock` files, which looks alarming
+until you notice they are written by the lock tests themselves calling
+`acquire()`; deselecting that one file leaves a tmpdir holding nothing but
+`test.db` — and 185 passing, exactly the pre-G1 count.
+
 ## 2026-07-26 · F5 — first-party telemetry (allowlisted, anonymous by default)
 
 Sheaf can now see which doors get opened. `POST /api/telemetry` takes batched

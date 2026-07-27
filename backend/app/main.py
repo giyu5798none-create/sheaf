@@ -5,9 +5,14 @@ Run: uvicorn app.main:app --port 8000 --no-proxy-headers --app-dir <backend dir>
 (--no-proxy-headers: the app owns client-IP resolution — see auth._client_ip;
 uvicorn's default proxy-header middleware trusts loopback peers' XFF and
 would rewrite request.client before the app sees it.)
+
+Every process running this app serves the full API. At most ONE of them also
+runs the ingestion scheduler — whichever wins the lock in scheduler_lock; the
+rest log a line and skip it. So API workers scale freely (`--workers N`) with
+no extra configuration, and nothing double-ingests. backend/README.md
+("Running it") has both incantations.
 """
 import logging
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -29,6 +34,7 @@ from .api.routes import router
 from .api.telemetry import router as telemetry_router
 from .api.watchlists import router as watchlists_router
 from .auth import router as auth_router
+from .calendar_seed import CALENDAR_SEED
 from .scheduler import start_scheduler, shutdown_scheduler
 
 
@@ -50,9 +56,13 @@ async def lifespan(app: FastAPI):
     # scheduler is gated, not individual jobs, so a fresh test DB stays empty
     # and deterministic. shutdown_scheduler() below is a safe no-op when the
     # scheduler never started.
-    if os.environ.get("GF_DISABLE_SCHEDULER") == "1":
-        log.info("scheduler disabled (GF_DISABLE_SCHEDULER=1)")
+    if config.DISABLE_SCHEDULER:
+        log.info("scheduler disabled by env (SHEAF_DISABLE_SCHEDULER / "
+                 "GF_DISABLE_SCHEDULER = 1)")
     else:
+        # G1: start_scheduler acquires a cross-process lock next to the DB and
+        # returns None if another process already owns the scheduler role. That
+        # worker still serves every route — see backend/README.md "Running it".
         start_scheduler()
     try:
         yield
@@ -61,7 +71,6 @@ async def lifespan(app: FastAPI):
 
 
 def _seed_calendar_if_empty():
-    from scripts.init_db import CALENDAR_SEED
     with db.connect() as conn:
         n = conn.execute("SELECT COUNT(*) FROM report_calendar").fetchone()[0]
         if n == 0:

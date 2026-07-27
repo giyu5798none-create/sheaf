@@ -11,18 +11,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db  # noqa: E402
+from app.calendar_seed import CALENDAR_SEED  # noqa: E402
 
-# Mirrors the report set in frontend/src/data.js reportCalendar(); rule is a
-# human-readable cadence string (real next_at computation lands with the
-# calendar-roll scheduler job).
-CALENDAR_SEED = [
-    ("WASDE",                 "USDA OCE",       "monthly:12@12:00ET"),
-    ("Export Sales",          "USDA FAS",       "weekly:Thu@08:30ET"),
-    ("Crop Progress",         "USDA NASS",      "weekly:Mon@16:00ET"),
-    ("Grain Transportation",  "USDA AMS",       "weekly:Thu@14:00ET"),
-    ("FranceAgriMer balance", "FranceAgriMer",  "weekly:Fri@11:00CET"),
-    ("Grain Stocks",          "USDA NASS",      "quarterly"),
-]
+# CALENDAR_SEED lives in app/ so the running backend can seed an empty calendar
+# without importing anything from scripts/ (G1 / DEBT-7). Re-exported here
+# because this script is its historical home — `from scripts.init_db import
+# CALENDAR_SEED` still resolves, it just no longer runs inside the server.
 
 
 def main():

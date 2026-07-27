@@ -54,6 +54,56 @@ logged at startup, never moved) so the DB lands in whichever dir the app runs
 from. The `GRAINFLOW_DB` / `GRAINFLOW_PORT` / `GRAINFLOW_CORS` spellings still
 work as deprecated fallbacks and warn once at startup; they retire 2026-10-23.
 
+## Running it: one scheduler, as many API workers as you like
+
+Every process running `app.main:app` serves the complete API. **At most one of
+them also runs the ingestion scheduler**, and you don't have to arrange that —
+at startup each process tries for an exclusive `flock` on a lock file beside
+the SQLite DB (`<db path>.scheduler.lock`). First one in wins and schedules;
+the others log
+
+```
+INFO:     sheaf.scheduler — scheduler already running in another process (pid 4072) — this worker serves API only
+```
+
+and skip it. Scale workers freely:
+
+```bash
+# single process — dev, and honestly fine for production at this size
+.venv/bin/python -m uvicorn app.main:app --port 8000 --no-proxy-headers
+
+# N API workers; exactly one of them picks up the scheduler
+.venv/bin/python -m uvicorn app.main:app --port 8000 --no-proxy-headers --workers 4
+
+# a worker that must NEVER ingest, whatever the start order
+SHEAF_DISABLE_SCHEDULER=1 .venv/bin/python -m uvicorn app.main:app --port 8001 --no-proxy-headers
+```
+
+Why it matters: without the lock, `--workers 4` ran every ingestion job four
+times over — four times the load on upstreams that rate-limit (GDELT has
+429'd us for an afternoon over far less), and four writers contending for one
+SQLite file. Details and the design trade-offs are in `app/scheduler_lock.py`.
+
+Things worth knowing:
+
+- **An API-only worker is not a degraded one.** It reads the same DB the
+  scheduler is filling, so every route answers normally; `/api/health` source
+  ages just reflect whoever is ingesting. `POST /api/refresh/{source}` still
+  works from any worker (it ingests inline, and the 60s per-source cooldown is
+  read from `ingest_log`, so it's shared across processes too).
+- **The lock is per-database, not per-machine.** A dev backend pointed at its
+  own `SHEAF_DB` runs its own scheduler; a second backend on the *same* DB —
+  a verify rig, a forgotten shell — quietly becomes API-only instead of
+  double-ingesting.
+- **It survives crashes.** The kernel drops the lock when the holder dies,
+  `kill -9` included, so the next process to start takes over. There is no
+  stale lock to clear by hand; the pid inside the file is diagnostic only.
+- **It does not coordinate two hosts** sharing a DB over a network mount —
+  `flock` is local. That isn't a supported deployment (SQLite over NFS has
+  its own reasons not to).
+- `SHEAF_DISABLE_SCHEDULER=1` skips the scheduler outright. The test suite
+  uses the equally valid original spelling, `GF_DISABLE_SCHEDULER=1`.
+
 ## Verify
 
 ```bash
@@ -183,7 +233,8 @@ The harness (`tests/conftest.py`) gives every pytest session a fresh temp
 SQLite DB — it sets `SHEAF_DB` *before* the first `app` import, which
 wins over `.env` — and boots the app through its real lifespan (schema +
 migrations) with the ingestion scheduler disabled via `GF_DISABLE_SCHEDULER=1`
-(honored in `app/main.py`). No test touches the network: ingestion never
+(resolved in `app/config.py`, applied in the `app/main.py` lifespan — so no
+test ever reaches the scheduler lock either). No test touches the network: ingestion never
 runs, `/api/refresh` dispatch is monkeypatched where exercised, and a
 `socket.getaddrinfo` tripwire fails any accidental external lookup loudly.
 
@@ -201,12 +252,14 @@ every expiry in the app resolves at read time.
 
 ## Layout
 
-- `app/main.py` — FastAPI app, CORS, lifespan (DB init + scheduler; `GF_DISABLE_SCHEDULER=1` skips the scheduler for tests)
+- `app/main.py` — FastAPI app, CORS, lifespan (DB init + calendar seed + scheduler)
 - `app/api/routes.py` — `/api/health|quotes|bars|regions|news|meta|refresh`
 - `app/api/billing.py` — `/api/billing/checkout|webhook|portal` (Stripe; off without keys)
 - `app/api/telemetry.py` — `POST /api/telemetry` (allowlisted first-party events; never 4xxs) + the 90-day retention purge
 - `scripts/metrics_report.py` — stdlib funnel report over those events
 - `app/scheduler.py` — APScheduler jobs + `SOURCES` registry (also backs refresh)
+- `app/scheduler_lock.py` — the one-scheduler-per-DB `flock` (see "Running it")
+- `app/calendar_seed.py` — report-calendar seed rows, shared by the runtime and `scripts/init_db.py`
 - `app/ingestion/connectors/` — one module per source; `yahoo_futures` is primary,
   `barchart`/`databento_cme` are typed stubs for licensed keys, `stooq` is disabled
 - `app/db.py`, `app/schema.sql` — SQLite (bitemporal-lite: `fetched_at` + observation date)

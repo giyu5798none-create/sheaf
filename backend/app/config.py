@@ -67,6 +67,16 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip() or None
 # auth logs). Default false = direct socket peer. See .env.example for both
 # failure modes; the spoofing trade-off is commented at auth._client_ip.
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+
+# Skip the ingestion scheduler entirely. D1's suite sets it (no test may touch
+# the network); a deployment sets it on workers that should never ingest,
+# rather than starting them and letting them lose the G1 lock race.
+# GF_DISABLE_SCHEDULER is the ORIGINAL spelling and stays a first-class alias,
+# not a deprecated one — it predates the SHEAF_* convention (same call as the
+# frontend's gf: event prefix, which E3 also kept) and D1's conftest sets it,
+# so it resolves silently with no rename note.
+DISABLE_SCHEDULER = (os.environ.get("SHEAF_DISABLE_SCHEDULER", "").strip()
+                     or os.environ.get("GF_DISABLE_SCHEDULER", "").strip()) == "1"
 PORT = int(_env("SHEAF_PORT", "GRAINFLOW_PORT", "8000"))
 CORS_ORIGINS = [
     o.strip() for o in _env(

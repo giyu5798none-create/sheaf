@@ -5,6 +5,12 @@ sync client) so jobs hop to a thread executor to avoid blocking the loop. The
 same SOURCES registry powers the manual POST /api/refresh endpoint. P3 extends
 SOURCES with weather/power/nass.
 
+EXACTLY ONE process may run this (G1). The `_scheduler` global only ever made
+that true within a process; `scheduler_lock` extends it across processes, so
+`uvicorn --workers N` and a second backend on the same DB can no longer
+double-fire every job. Losing that race is normal and harmless — the loser
+serves the API and reads the same tables the winner is filling.
+
 Cadences (per docs/data-sources.md): quotes 5 min while CBOT open / ~30 min
 closed, EOD bars daily 20:15 CT (+ backfill on empty), calendar roll daily.
 P4 adds cot (weekly, Fri evening ET after the CFTC release), psd (monthly,
@@ -19,7 +25,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import db, radar
+from . import db, radar, scheduler_lock
 from .api.telemetry import purge_old_events
 from .auth import purge_expired_sessions, purge_stale_attempts
 from .ingestion import base
@@ -115,7 +121,10 @@ def _bars_empty():
 # --- async job wrappers (run sync connectors off the event loop) ---
 
 async def _to_thread(fn, *a):
-    return await asyncio.get_event_loop().run_in_executor(None, fn, *a)
+    # get_running_loop, not get_event_loop: identical here (every caller is a
+    # coroutine, so a loop is always running) but get_event_loop is deprecated
+    # from a coroutine and 3.12+ warns on it. DEBT-6.
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *a)
 
 
 async def _quotes_job():
@@ -219,9 +228,22 @@ async def _bootstrap_job():
 
 
 def start_scheduler():
+    """Start the ingestion scheduler in THIS process, if it may.
+
+    Returns the scheduler, or None when another process already holds the
+    cross-process lock (see scheduler_lock). Losing that race is a normal
+    state, not an error: every route reads the same DB, so an API-only worker
+    is fully functional — /api/health's source ages simply reflect whoever is
+    doing the ingesting.
+    """
     global _scheduler
     if _scheduler is not None:
         return _scheduler
+    if not scheduler_lock.acquire():
+        pid = scheduler_lock.owner_pid()
+        log.info("scheduler already running in another process%s — this worker "
+                 "serves API only", f" (pid {pid})" if pid else "")
+        return None
     sched = AsyncIOScheduler(timezone="UTC")
     sched.add_job(_quotes_job, IntervalTrigger(minutes=5), id="quotes",
                   max_instances=1, coalesce=True)
@@ -265,3 +287,6 @@ def shutdown_scheduler():
     if _scheduler is not None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
+    # Unconditional: release() no-ops unless we hold it, and this is what hands
+    # the scheduler role to the next process without waiting for this one to die.
+    scheduler_lock.release()
